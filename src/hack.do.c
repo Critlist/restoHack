@@ -144,6 +144,12 @@ void goto_level(int newlevel, boolean at_stairs) {
     return;
   }
 
+  /* Modern: from here until the hero stands on the new level the game is
+   * half changed (u.ux == FAR, the old level freed); a hangup saved it so
+   * and the restore refused the save. Hangups are held until the change is
+   * complete, then acted on; see rh_hold_hangups(). */
+  rh_hold_hangups();
+
   if (Punished)
     unplacebc();
   u.utrap = 0;  /* needed in level_tele */
@@ -237,6 +243,7 @@ void goto_level(int newlevel, boolean at_stairs) {
     if ((mtmp = m_at(u.ux, u.uy)))
       mnexto(mtmp); /* riv05!a3 */
   }
+  rh_release_hangups(1); /* Modern: the level change is complete, see above */
   flags.nscrinh = 0;
   setsee();
   seeobjs(); /* make old cadavers disappear - riv05!a3 */

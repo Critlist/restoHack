@@ -441,11 +441,17 @@ char readchar(void) {
       if ((sym = getchar()) != EOF)
         goto noteof;
     }
-    end_of_input();
+    if (!rh_hold_eof()) /* Modern: see rh_hold_eof() */
+      end_of_input();
+    sym = '\n';
   noteof:;
   }
 #else
-    end_of_input();
+  {
+    if (!rh_hold_eof()) /* Modern: see rh_hold_eof() */
+      end_of_input();
+    sym = '\n';
+  }
 #endif /* NR_OF_EOFS */
   if (flags.toplin == 1)
     flags.toplin = 2;

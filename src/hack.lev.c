@@ -12,6 +12,7 @@
 #include "hack.h"
 /* def.mkroom.h already included via hack.h */
 
+#include <errno.h> /* Modern: bwrite() */
 #include <unistd.h>
 extern struct monst *restmonchn(int fd);
 extern struct obj *restobjchn(int fd);
@@ -25,6 +26,8 @@ extern long wgrowtime[32];
 #endif /* NOWORM */
 
 boolean level_exists[MAXLEVEL + 1];
+/* Modern: a level file holds a list too long for a save, see rh_note_level() */
+boolean level_toolong[MAXLEVEL + 1];
 
 /* Original 1984: void savelev(int fd, xchar lev) */
 void savelev(
@@ -41,6 +44,7 @@ void savelev(
   /* Note: lev is unsigned char, so >= 0 check is redundant */
   if (lev <= MAXLEVEL)
     level_exists[lev] = TRUE;
+  rh_note_level(lev); /* Modern: before the lists are written and freed */
 
   bwrite(fd, (char *)&hackpid, sizeof(hackpid));
   bwrite(fd, (char *)&lev, sizeof(lev));
@@ -145,9 +149,36 @@ void freelev(void) {
 }
 
 void bwrite(int fd, const void *loc, unsigned num) {
-  /* lint wants the 3rd arg of write to be an int; lint -p an unsigned */
-  if (write(fd, loc, (size_t)num) != (ssize_t)num) /* MODERN: proper POSIX types */
+  const char *p = (const char *)loc; /* Modern: see below */
+  size_t left = num;
+  ssize_t n;
+
+  /* Original 1984:
+   *   if(write(fd, loc, (int) num) != num)
+   *     panic("cannot write %u bytes to file #%d", num, fd);
+   * Modern: finish short writes and writes interrupted by a signal (a
+   * hangup held during a slow save, see rh_hold_hangups()), and while
+   * dosave0() writes, record a failure (e.g. a full disk) instead of
+   * panicking: the panic ended the game on half-freed state. dosave0()
+   * checks rh_save_werr when it has finished writing. */
+  if (rh_save_writing && rh_save_werr)
+    return; /* the save has failed already */
+  while (left > 0) {
+    n = write(fd, p, left);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      break;
+    p += n;
+    left -= (size_t)n;
+  }
+  if (left > 0) {
+    if (rh_save_writing) {
+      rh_save_werr = (n < 0 && errno) ? errno : ENOSPC;
+      return;
+    }
     panic("cannot write %u bytes to file #%d", num, fd);
+  }
   if (rh_sum_on) /* Modern: v3 payload length and CRC, see rh_begin_file() */
     rh_sum_add(loc, num);
 }

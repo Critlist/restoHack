@@ -41,8 +41,8 @@ static int bhitm(struct monst *mtmp, struct obj *otmp) {
     break;
   case WAN_POLYMORPH:
     if (newcham(mtmp, &mons[rn2(CMNUM)]) &&
-        otmp->otyp < NROFOBJECTS) /* MODERN: bounds check prevents OOB access to
-                                     objects[] array */
+        otmp->otyp <= NROFOBJECTS) /* MODERN: bounds check prevents OOB access to
+                                     objects[] array; NROFOBJECTS is the last valid otyp (#16) */
       objects[otmp->otyp].oc_name_known = 1;
     break;
   case WAN_CANCELLATION:
@@ -130,12 +130,12 @@ int dozap(void) {
   }
   if (obj->spe == 0)
     pline("You wrest one more spell from the worn-out wand.");
-  if (obj->otyp < NROFOBJECTS && !(objects[obj->otyp].bits & NODIR) &&
+  if (obj->otyp <= NROFOBJECTS && !(objects[obj->otyp].bits & NODIR) && /* Modern: NROFOBJECTS is the last valid otyp (#16) */
       !getdir(
           1)) /* MODERN: bounds check prevents OOB access to objects[] array */
     return (1); /* make him pay for knowing !NODIR */
   obj->spe--;
-  if (obj->otyp < NROFOBJECTS &&
+  if (obj->otyp <= NROFOBJECTS && /* Modern: NROFOBJECTS is the last valid otyp (#16) */
       (objects[obj->otyp].bits &
        IMMEDIATE)) { /* MODERN: bounds check prevents OOB access to objects[]
                         array */
@@ -260,7 +260,7 @@ int dozap(void) {
     /* Original 1984: if(!objects[obj->otyp].oc_name_known) {
      *                   objects[obj->otyp].oc_name_known = 1; ...
      * Modern: use the saved otyp; obj may be freed by dighole() (#65) */
-    if (otyp < NROFOBJECTS &&
+    if (otyp <= NROFOBJECTS && /* Modern: NROFOBJECTS is the last valid otyp (#16) */
         !objects[otyp].oc_name_known) { /* MODERN: bounds check prevents
                                            OOB access to objects[] array */
       objects[otyp].oc_name_known = 1;

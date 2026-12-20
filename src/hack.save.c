@@ -663,7 +663,7 @@ static int v_objchn(struct rh_cur *c, int onmap) {
     if (!(q = v_take(c, sizeof(struct obj) + (unsigned)xl)))
       return (0);
     memcpy(&o, q, sizeof o);
-    if (o.otyp >= NROFOBJECTS)
+    if (o.otyp > NROFOBJECTS) /* Modern: NROFOBJECTS is the last valid otyp (#16) */
       return (v_bad(c, "an object type is invalid"));
     /* Modern: setworn() puts a ring-worn object on a finger and Ring_on()/
      * Ring_off() index u.uprops[] by its type; only rings may be worn so */
@@ -883,7 +883,7 @@ static int v_save(struct rh_cur *c) {
       (v && !v_u32(c, &v)))
     return (v_bad(c, "the engulfing monster is invalid"));
   if (!v_u32(c, &v) ||
-      (v != 0xFFFFFFFFU && v != 0xFFFFFFFEU && v >= NROFOBJECTS))
+      (v != 0xFFFFFFFFU && v != 0xFFFFFFFEU && v > NROFOBJECTS)) /* Modern: NROFOBJECTS is the last valid otyp (#16) */
     return (v_bad(c, "the cause of sickness is invalid"));
   nprops = sizeof(u.uprops) / sizeof(u.uprops[0]);
   for (i = 0; i < nprops; i++)
@@ -1215,7 +1215,7 @@ int dosave0(int hu) {
     } else {
       /* Search objects table for matching oc_name pointer */
       sick_idx = 0xFFFFFFFE; /* Default: "something strange" */
-      for (int i = 0; i < NROFOBJECTS; i++) {
+      for (int i = 0; i <= NROFOBJECTS; i++) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
         if (u.usick_cause == objects[i].oc_name) {
           sick_idx = (rh_u32_t)i;
           break;
@@ -1366,7 +1366,7 @@ int dorecover(int fd) {
       u.usick_cause = NULL;
     } else if (sick_idx == 0xFFFFFFFE) {
       u.usick_cause = "something strange";
-    } else if (sick_idx < NROFOBJECTS) {
+    } else if (sick_idx <= NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
       u.usick_cause = objects[sick_idx].oc_name;
     } else {
       pline("Warning: Save file corruption (usick_cause), repaired.");

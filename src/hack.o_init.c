@@ -196,7 +196,8 @@ int probtype(int let) {
 
   /* Find the end of this object category */
   int category_end = i;
-  while (category_end < NROFOBJECTS && objects[category_end].oc_olet == let &&
+  while (category_end <= NROFOBJECTS && /* Modern: NROFOBJECTS is the last valid otyp (#16) */
+         objects[category_end].oc_olet == let &&
          objects[category_end].oc_name != NULL) {
     category_end++;
   }
@@ -205,7 +206,7 @@ int probtype(int let) {
   while ((prob -= objects[i].oc_prob) >= 0) {
     i++;
     /* MODERN: Bounds check - stay within this object category */
-    if (i >= category_end || i >= NROFOBJECTS) {
+    if (i >= category_end || i > NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
       /* If we've exhausted all objects in category, return the last valid one
        */
       i = category_end - 1;

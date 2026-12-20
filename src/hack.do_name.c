@@ -72,7 +72,9 @@ int do_mname(void) {
   cc = getpos(0, "the monster you want to name");
   cx = cc.x;
   cy = cc.y;
-  if (cx < 0)
+  /* Original 1984: if (cx < 0) return (0); */
+  /* Modern: coord is unsigned, so test getpos()'s abort sentinel itself (#11) */
+  if (cc.x == (unsigned char)(-1))
     return (0);
   mtmp = m_at(cx, cy);
   if (!mtmp) {

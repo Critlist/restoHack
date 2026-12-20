@@ -727,6 +727,7 @@ extern char *hname, *catmore;
 extern struct monst youmonst, *mydogs;
 extern struct permonst pm_ghost, pm_eel, pm_mail_daemon;
 extern boolean in_mklev, restoring, level_exists[];
+extern boolean game_started; /* Modern: see dosave0() */
 extern int (*afternmv)(void), (*occupation)(void);
 extern const char *nomovemsg, *occtxt;
 extern char quitchars[];

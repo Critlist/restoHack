@@ -665,6 +665,10 @@ static int v_objchn(struct rh_cur *c, int onmap) {
     memcpy(&o, q, sizeof o);
     if (o.otyp >= NROFOBJECTS)
       return (v_bad(c, "an object type is invalid"));
+    /* Modern: setworn() puts a ring-worn object on a finger and Ring_on()/
+     * Ring_off() index u.uprops[] by its type; only rings may be worn so */
+    if ((o.owornmask & W_RING) && objects[o.otyp].oc_olet != RING_SYM)
+      return (v_bad(c, "a worn ring is not a ring"));
     if (onmap && !v_onmap(o.ox, o.oy))
       return (v_bad(c, "an object is off the map"));
   }
@@ -874,7 +878,9 @@ static int v_save(struct rh_cur *c) {
   if (!v_onmap(yu.ux, yu.uy) || (yu.udispl && !v_onmap(yu.udisx, yu.udisy)) ||
       yu.ulevel < 1 || yu.ulevel > 14 || yu.uhs > RH_MAX_UHS)
     return (v_bad(c, "the player record is invalid"));
-  if (!v_u32(c, &v) || v > 1 || (v && !v_u32(c, &v)))
+  /* Modern: being swallowed (uswallow) needs the swallower (ustuck) */
+  if (!v_u32(c, &v) || v > 1 || (yu.uswallow && !v) ||
+      (v && !v_u32(c, &v)))
     return (v_bad(c, "the engulfing monster is invalid"));
   if (!v_u32(c, &v) ||
       (v != 0xFFFFFFFFU && v != 0xFFFFFFFEU && v >= NROFOBJECTS))
@@ -1100,8 +1106,10 @@ int dosave0(int hu) {
   char tmpfile[256];
 
   /* Modern: a hangup during dorecover() must not write the half-restored
-   * game over the save being restored; leave the save as it is. */
-  if (restoring) {
+   * game over the save being restored; leave the save as it is. Nor may a
+   * hangup before any game exists (at a start-up prompt, or while a kept
+   * save is being renamed back) write an empty game over SAVEF. */
+  if (restoring || !game_started) {
     if (hu)
       clearlocks();
     return (0);
@@ -1459,6 +1467,7 @@ int dorecover(int fd) {
       /* Don't panic - just unstick player gracefully */
       pline("Warning: Save file inconsistency (ustuck) - monster not found.");
       u.ustuck = NULL;
+      u.uswallow = 0; /* Modern: swallowed with no swallower would crash */
     }
   }
 

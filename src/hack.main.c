@@ -503,6 +503,7 @@ int main(int argc, char *argv[]) {
     read_engr_at(u.ux, u.uy);
     flags.move = 1;
   }
+  game_started = TRUE; /* Modern: from here on a hangup saves (dosave0) */
 
   flags.moonphase = phase_of_the_moon();
   if (flags.moonphase == FULL_MOON) {

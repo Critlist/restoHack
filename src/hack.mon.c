@@ -724,7 +724,8 @@ void killed(struct monst *mtmp) {
   tmp = mdat - mons; /* index in mons array (if not 'd', '@', ...) */
   if (tmp >= 0 && tmp < CMNUM + 2) {
     u.nr_killed[tmp]++;
-    if ((nk = u.nr_killed[tmp]) > MAXMONNO && !index(fut_geno, mdat->mlet))
+    if ((nk = u.nr_killed[tmp]) > MAXMONNO && !index(fut_geno, mdat->mlet) &&
+        strlen(fut_geno) < sizeof(fut_geno) - 1) /* Modern (bounty #15): room */
       charcat(fut_geno, mdat->mlet);
   }
 

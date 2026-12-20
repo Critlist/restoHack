@@ -246,15 +246,21 @@ jobs:
                 || { echo "::error::$(basename "$f") is not statically linked"; exit 1; }
             fi
           done
+          echo "static check passed"
           # Each must start and keep running (a crash exits early). stdin stays
           # open: on EOF the game saves and exits as if the terminal hung up.
+          # Killing it saves a half-started game, so each check gets a fresh
+          # unpack; otherwise the next run would try to restore that save.
           for b in $BINARIES; do
-            rc=0; (cd "$t" && sleep 10 | TERM=xterm timeout 3 script -qec "./$b" /dev/null >/dev/null) || rc=$?
+            s=$(mktemp -d); tar xzf "dist/$TARBALL" -C "$s"
+            rc=0; (cd "$s" && sleep 10 | TERM=xterm timeout 3 script -qec "./$b" /dev/null >/dev/null) || rc=$?
             [ "$rc" -eq 124 ] || { echo "::error::$b exited with $rc within 3s"; exit 1; }
+            echo "start check passed: $b still running after 3s"
           done
           if [ -n "$SMOKE" ]; then
             cp "$SMOKE" "$t/smoke.exp"
             (cd "$t" && TERM=xterm expect -f smoke.exp)
+            echo "expect smoke test passed"
           fi
 
       - uses: actions/upload-artifact@v4

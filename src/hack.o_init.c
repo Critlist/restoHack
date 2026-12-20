@@ -305,7 +305,10 @@ unsigned long names_fixed_size(void) {
 
 /* Modern: the bases[] that init_objects() computes from this binary's
  * objects[] table (same scan, without the probability and shuffle work).
- * oc_olet never changes at run time, so this is fixed for a given build. */
+ * oc_olet never changes at run time, so this is fixed for a given build.
+ * It also reads oc_descr, which init_objects() shuffles, so it must see the
+ * unshuffled table: names_check() runs before init_objects() on every path
+ * (the start-up check, the kept-save offer, the restore itself). */
 static void expected_bases(int *b) {
   int first = 0, last, end = SIZE(objects);
   char let;

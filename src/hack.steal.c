@@ -60,6 +60,9 @@ static int stealarm(void) {
   return (0);
 }
 
+/* Modern: non-NULL marker returned when there was nothing to steal (#7) */
+static struct obj steal_nothing;
+
 /* returns 1 when something was stolen */
 /* (or at least, when N should flee now) */
 /* avoid stealing the object stealoid */
@@ -74,7 +77,11 @@ struct obj *steal(struct monst *mtmp) {
     else
       pline("%s tries to rob you, but she finds nothing to steal!",
             Monnam(mtmp));
-    return (NULL); /* let her flee - no object stolen */
+    /* Original 1984: return(1);  (let her flee) */
+    /* Modern: steal() returns an object pointer now, and NULL made the
+     * caller skip rloc()/mflee, so she stayed put (#7). Return a non-NULL
+     * marker instead; it is never linked into any chain. */
+    return (&steal_nothing); /* let her flee - no object stolen */
   }
   tmp = 0;
   for (otmp = invent; otmp; otmp = otmp->nobj)

@@ -145,8 +145,25 @@ const char *const shkweapons[] = {
 
 /* MODERN: CONST-CORRECTNESS: shkgeneral is a read-only array of string literals
  */
-const char *const shkgeneral[] = {"stuff",      "things",     "goods",
-                                  "provisions", "implements", 0};
+/* Modern: restored the 1985 place-name list (#24); restoHack had replaced it
+ * with {"stuff","things","goods","provisions","implements",0}, which gave
+ * general stores shopkeepers named "things" and, past level 5, "Dirk". */
+const char *const shkgeneral[] = {
+    /* Suriname */
+    "Hebiwerie", "Possogroenoe", "Asidonhopo", "Manlobbi",
+    "Adjama", "Pakka Pakka", "Kabalebo", "Wonotobo",
+    "Akalapi", "Sipaliwini",
+    /* Greenland */
+    "Annootok", "Upernavik", "Angmagssalik",
+    /* N. Canada */
+    "Aklavik", "Inuvik", "Tuktoyaktuk",
+    "Chicoutimi", "Ouiatchouane", "Chibougamau",
+    "Matagami", "Kipawa", "Kinojevis",
+    "Abitibi", "Maganasipi",
+    /* Iceland */
+    "Akureyri", "Kopasker", "Budereyri", "Akranes", "Bordeyri",
+    "Holmavik",
+    0};
 
 struct shk_nx {
   char x;

@@ -2,7 +2,7 @@ name: WebAssembly build & Pages deploy
 
 # Builds the browser bundle (see wasm/README.md) with the Emscripten SDK
 # pinned in wasm/utw/wasm/emsdk-version and publishes it to GitHub Pages,
-# served at https://neuhaus.github.io/restoHack/.
+# served at https://critlist.github.io/restoHack/.
 #
 # It runs for every release tag, so the browser build never falls behind a
 # release, and can also be started by hand for the current branch.

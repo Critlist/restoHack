@@ -12,7 +12,7 @@ specific pieces live next to this file:
 | File | Purpose |
 | ---- | ------- |
 | `wasm/index.html.in` | page (title, save list) generated into the bundle |
-| `wasm/pre-restohack.js` | unsets USER/LOGNAME so the game asks for a name |
+| `wasm/pre-restohack.js` | unsets USER/LOGNAME so the game asks for a name; namespaces the IndexedDB save database |
 | `wasm/build-wasm.sh` | wrapper around the template's build script |
 
 ## Tools you need installed

@@ -14,6 +14,7 @@ char plname[PL_NSIZ];             /* player name */
 char lock[PL_NSIZ + 4] = "1lock"; /* long enough for login name .99 */
 
 boolean in_mklev, restoring;
+boolean game_started; /* Modern: a game exists that dosave0() may save */
 
 struct rm levl[COLNO][ROWNO]; /* level map */
 #ifndef QUEST

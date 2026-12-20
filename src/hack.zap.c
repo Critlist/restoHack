@@ -150,6 +150,10 @@ int dozap(void) {
     } else
       (void)bhit(u.dx, u.dy, rn1(8, 6), 0, bhitm, bhito, obj);
   } else {
+    /* Modern: remember the wand type now; digging down next to a shopkeeper
+     * (shopdig) hands the wand over and goto_level() frees it (#65) */
+    int otyp = obj->otyp;
+
     switch (obj->otyp) {
     case WAN_LIGHT:
       litroom(TRUE);
@@ -253,10 +257,13 @@ int dozap(void) {
       buzz((int)obj->otyp - WAN_MAGIC_MISSILE, u.ux, u.uy, u.dx, u.dy);
       break;
     }
-    if (obj->otyp < NROFOBJECTS &&
-        !objects[obj->otyp].oc_name_known) { /* MODERN: bounds check prevents
-                                                OOB access to objects[] array */
-      objects[obj->otyp].oc_name_known = 1;
+    /* Original 1984: if(!objects[obj->otyp].oc_name_known) {
+     *                   objects[obj->otyp].oc_name_known = 1; ...
+     * Modern: use the saved otyp; obj may be freed by dighole() (#65) */
+    if (otyp < NROFOBJECTS &&
+        !objects[otyp].oc_name_known) { /* MODERN: bounds check prevents
+                                           OOB access to objects[] array */
+      objects[otyp].oc_name_known = 1;
       more_experienced(0, 10);
     }
   }

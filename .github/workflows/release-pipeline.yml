@@ -51,6 +51,10 @@ on:
         description: Space-separated paths for the source tarball; empty for the whole tree
         type: string
         default: ''
+      build_type:
+        description: CMAKE_BUILD_TYPE shown in the release notes' build-from-source steps
+        type: string
+        default: Release
       smoke_binaries:
         description: Space-separated binaries (in the tarball root) that must start and keep running
         type: string
@@ -161,6 +165,7 @@ jobs:
         env:
           TAG: ${{ steps.v.outputs.tag }}
           PROJECT: ${{ inputs.project }}
+          BUILD_TYPE: ${{ inputs.build_type }}
         run: |
           set -euo pipefail
           ver=${TAG#v}
@@ -191,7 +196,7 @@ jobs:
             echo '```bash'
             echo "tar xzf $PROJECT-$TAG-source.tar.gz"
             echo "cd $PROJECT-$TAG"
-            echo 'cmake -B build -DCMAKE_BUILD_TYPE=Release'
+            echo "cmake -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE"
             echo 'cmake --build build'
             echo './build/hack'
             echo '```'
@@ -238,14 +243,15 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq expect file >/dev/null
           t=$(mktemp -d)
           tar xzf "dist/$TARBALL" -C "$t"
-          # Every executable in the tarball must be static
-          for f in "$t"/*; do
-            if [ -f "$f" ] && file "$f" | grep -q ELF; then
+          # Every executable in the tarball must be static, in subdirectories too
+          # (protoHack's hack runs hackdir/mklev)
+          while IFS= read -r f; do
+            if file "$f" | grep -q ELF; then
               file "$f"
               file "$f" | grep -Eq 'statically linked|static-pie linked' \
-                || { echo "::error::$(basename "$f") is not statically linked"; exit 1; }
+                || { echo "::error::${f#"$t"/} is not statically linked"; exit 1; }
             fi
-          done
+          done < <(find "$t" -type f)
           echo "static check passed"
           # Each must start and keep running (a crash exits early). stdin stays
           # open: on EOF the game saves and exits as if the terminal hung up.

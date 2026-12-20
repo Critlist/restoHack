@@ -125,7 +125,7 @@ def send_bytes(sess, data, gap=KEY_GAP_S):
                            input=bytes([b]), capture_output=True)
         if r.returncode != 0:
             die(f"tmux load-buffer: {r.stderr.decode().strip()}")
-        tmux("paste-buffer", "-d", "-r", "-b", buf, "-t", f"={sess}:")
+        tmux("paste-buffer", "-S", "-d", "-r", "-b", buf, "-t", f"={sess}:")
         if gap and i + 1 < len(data):
             time.sleep(gap)
 

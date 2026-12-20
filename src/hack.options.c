@@ -14,6 +14,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* Modern: saturation bound for endgame counts, far below INT_MAX/3 */
+#define ENDGAME_NUM_MAX 1000000u
+
 /* Forward declaration */
 void parseoptions(char *opts, boolean from_env);
 
@@ -28,37 +31,50 @@ void initoptions(void) {
   flags.end_around = 4;
   flags.female = FALSE; /* players are usually male */
 
-  if ((opts = getenv("HACKOPTIONS"))) {
-    /* MODERN: Validate environment variable length to prevent attacks */
-    if (strlen(opts) > 1024) {
-      pline("HACKOPTIONS too long (max 1024 chars) - ignoring.");
-    } else {
-      parseoptions(opts, TRUE);
-    }
-  }
+  /* Modern: no length cap (bounty #25). parseoptions() works in place on
+   * the environment string and is now iterative, so any length is safe;
+   * the old 1024-char cap discarded every option and pline()d before the
+   * terminal was set up. */
+  if ((opts = getenv("HACKOPTIONS")))
+    parseoptions(opts, TRUE);
+  /* Was (restoHack 1.1.x cap):
+   *   if (strlen(opts) > 1024)
+   *     pline("HACKOPTIONS too long (max 1024 chars) - ignoring.");
+   *   else parseoptions(opts, TRUE);
+   */
 }
 
-/* MODERN: Track recursion depth to prevent stack overflow */
-static int parse_depth = 0;
-#define MAX_PARSE_DEPTH 50
+static void parseoption(char *opts, boolean from_env);
 
+/*
+ * Modern (bounty #9): 1985 split off the first option and recursed on the
+ * rest, so options were handled last-to-first. A modern 50-deep recursion
+ * guard then dropped options silently (and pline()d before tty setup).
+ * Walk the commas from the end instead: same last-to-first order, no
+ * recursion, no limit.
+ * Original 1984:
+ *   if(op = index(opts, ',')) {
+ *     *op++ = 0;
+ *     parseoptions(op, from_env);
+ *   }
+ *   ...rest of parseoption() below
+ */
 void parseoptions(char *opts, boolean from_env) {
+  char *op;
+
+  while ((op = rindex(opts, ','))) {
+    *op++ = 0;
+    parseoption(op, from_env);
+  }
+  parseoption(opts, from_env);
+}
+
+/* Modern: one option, the body of the 1985 parseoptions() (bounty #9) */
+static void parseoption(char *opts, boolean from_env) {
   char *op, *op2;
   unsigned num;
   boolean negated;
 
-  /* MODERN: Prevent stack overflow from recursive parsing */
-  if (++parse_depth > MAX_PARSE_DEPTH) {
-    pline("Options parsing too deep - possible malformed input.");
-    parse_depth--;
-    return;
-  }
-
-  if ((op = index(opts, ','))) {
-    *op++ = 0;
-    parseoptions(op, from_env);
-  }
-  parse_depth--;
   if ((op = index(opts, ' '))) {
     op2 = op;
     /* MODERN: Safe space removal with bounds checking */
@@ -160,14 +176,19 @@ void parseoptions(char *opts, boolean from_env) {
     while (*op) {
       num = 1;
       if (digit(*op)) {
-        num = atoi(op);
-        /* MODERN: Validate numeric input to prevent integer overflow */
-        if (num > 9999) {
-          pline("Option value too large (max 9999): %u", num);
-          goto bad;
-        }
-        while (digit(*op))
+        /* Modern (bounty #23): accept any count as 1985 did, but saturate
+         * instead of overflowing; topten() adds/subtracts these as ints.
+         * Anything this large already shows the whole record.
+         * Original 1984: num = atoi(op);
+         * (restoHack 1.1.x rejected num > 9999 as a bad option) */
+        num = 0;
+        while (digit(*op)) {
+          if (num < ENDGAME_NUM_MAX)
+            num = 10 * num + (unsigned)(*op - '0');
           op++;
+        }
+        if (num > ENDGAME_NUM_MAX)
+          num = ENDGAME_NUM_MAX;
       } else if (*op == '!') {
         negated = !negated;
         op++;

@@ -26,6 +26,11 @@ set -euo pipefail
 # Notes:
 #   - This script assumes your default branch is 'master'. Set BRANCH if different.
 #   - It refuses to run if the working tree isn't clean (use --dry-run to preview).
+#   - The pushed tag starts the Release workflow (.github/workflows/release.yml),
+#     which builds and publishes everything, so by default this script stops
+#     after the push. --local builds and publishes from this machine instead
+#     (the old behaviour). Simpler still: Actions > Release > Run workflow,
+#     which also moves the CHANGELOG entries and bumps CMake's VERSION.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -34,6 +39,7 @@ BUMP_KIND="patch"
 USE_GH="auto"     # auto|on|off
 DRY_RUN="false"
 ASSUME_YES="false"
+LOCAL="false"     # --local: build and publish here, not in GitHub Actions
 
 confirm() {
   if [[ "${ASSUME_YES}" == "true" ]]; then
@@ -55,6 +61,7 @@ parse_args() {
       --gh)    USE_GH="on"; shift ;;
       --dry-run) DRY_RUN="true"; shift ;;
       --yes|-y) ASSUME_YES="true"; shift ;;
+      --local) LOCAL="true"; shift ;;
       -h|--help)
         sed -n '1,80p' "$0"
         exit 0
@@ -225,6 +232,12 @@ main() {
 
   annotated_tag "${next_tag}"
   push_branch_and_tag "${next_tag}"
+
+  if [[ "${LOCAL}" != "true" ]]; then
+    echo "Pushed ${next_tag}; the Release workflow builds and publishes it:"
+    echo "  https://github.com/Critlist/restoHack/actions/workflows/release.yml"
+    return 0
+  fi
 
   auto_detect_gh
   echo "Running prepare-release for ${next_tag} ..."

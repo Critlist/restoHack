@@ -1,0 +1,378 @@
+# Shared release pipeline for restoHack and protoHack.
+#
+# Called from each repo's release.yml (restoHack: ./ path; protoHack:
+# Critlist/restoHack/.github/workflows/release-pipeline.yml@master). The
+# caller runs its own CI first and calls this only when CI passed.
+#
+#   prepare  - bump mode: promote CHANGELOG [Unreleased] to the new version,
+#              bump CMake's project VERSION (optional), commit, tag, push.
+#              tag mode: check the pushed tag against CHANGELOG/CMake.
+#   build    - static binaries, x86_64 and aarch64 (Alpine/musl), built by
+#              the caller repo's dev/ci-static-build.sh, then smoke tested.
+#   publish  - source tarball, SHA256SUMS, release notes from the CHANGELOG
+#              section, GitHub Release with every asset.
+#   aur      - optional: bump the AUR package to the new tag.
+#
+# dry_run builds and smoke tests everything and uploads the assets as a
+# workflow artifact, but pushes nothing, tags nothing and publishes nothing.
+
+name: Release pipeline (shared)
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Project name used in asset names and titles (restoHack, protoHack)
+        type: string
+        required: true
+      branch:
+        description: Release branch (master, main)
+        type: string
+        required: true
+      bump:
+        description: patch, minor or major to cut a new release; empty to release an existing tag
+        type: string
+        default: ''
+      tag:
+        description: Existing tag to release (tag mode)
+        type: string
+        default: ''
+      dry_run:
+        type: boolean
+        default: false
+      prerelease:
+        type: boolean
+        default: false
+      cmake_version:
+        description: Keep CMakeLists.txt project(... VERSION x.y.z) equal to the release
+        type: boolean
+        default: false
+      source_paths:
+        description: Space-separated paths for the source tarball; empty for the whole tree
+        type: string
+        default: ''
+      build_type:
+        description: CMAKE_BUILD_TYPE shown in the release notes' build-from-source steps
+        type: string
+        default: Release
+      smoke_binaries:
+        description: Space-separated binaries (in the tarball root) that must start and keep running
+        type: string
+        default: hack
+      smoke_expect:
+        description: Optional expect script run in the unpacked static tarball
+        type: string
+        default: ''
+      aur_package:
+        description: AUR package to bump after publishing; empty to skip
+        type: string
+        default: ''
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      ref: ${{ steps.v.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag != '' && inputs.tag || '' }}
+
+      - name: Work out the version
+        id: v
+        env:
+          BUMP: ${{ inputs.bump }}
+          TAG: ${{ inputs.tag }}
+          BRANCH: ${{ inputs.branch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CMAKE_VERSION: ${{ inputs.cmake_version }}
+        run: |
+          set -euo pipefail
+          CL=docs/CHANGELOG.md
+          section() { # print the body of "## [$1]" up to the next "## ["
+            awk -v v="$1" 'index($0, "## [" v "]") == 1 { f = 1; next }
+                           f && /^## \[/ { exit } f { print }' "$CL"
+          }
+          if [ -n "$BUMP" ]; then
+            if [ "$DRY_RUN" != true ] && [ "$GITHUB_REF_NAME" != "$BRANCH" ]; then
+              echo "::error::Run the release from $BRANCH, not $GITHUB_REF_NAME"; exit 1
+            fi
+            last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+            last=${last:-v0.0.0}
+            IFS=. read -r ma mi pa <<< "${last#v}"
+            case "$BUMP" in
+              major) ma=$((ma + 1)); mi=0; pa=0 ;;
+              minor) mi=$((mi + 1)); pa=0 ;;
+              patch) pa=$((pa + 1)) ;;
+              *) echo "::error::bump must be patch, minor or major"; exit 1 ;;
+            esac
+            ver="$ma.$mi.$pa"; tag="v$ver"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::error::$tag already exists"; exit 1
+            fi
+            if ! section Unreleased | grep -q '^- '; then
+              echo "::error::$CL has no entries under [Unreleased]; nothing to release"; exit 1
+            fi
+            # [Unreleased] stays as an empty heading; its entries move under the new version
+            awk -v h="## [$ver] - $(date -u +%F)" '
+              !done && $0 == "## [Unreleased]" { print; print ""; print h; done = 1; next }
+              { print }' "$CL" > "$CL.new" && mv "$CL.new" "$CL"
+            if [ "$CMAKE_VERSION" = true ]; then
+              sed -i -E "0,/^project\(([A-Za-z_-]+) VERSION [0-9.]+/s//project(\1 VERSION $ver/" CMakeLists.txt
+              grep -q "^project(.* VERSION $ver" CMakeLists.txt
+            fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Release $tag"
+            git tag -a "$tag" -m "Release $tag"
+            if [ "$DRY_RUN" = true ]; then
+              echo "Dry run: would push $BRANCH and $tag"; git show --stat HEAD
+              # the build jobs cannot fetch an unpushed commit; build the current one
+              ref=$GITHUB_SHA
+            else
+              git push origin "HEAD:$BRANCH" "$tag"
+              ref=$tag
+            fi
+          else
+            tag=${TAG:-$GITHUB_REF_NAME}
+            case "$tag" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::$tag is not a vX.Y.Z tag"; exit 1 ;; esac
+            ver=${tag#v}
+            if ! section "$ver" | grep -q '[^[:space:]]'; then
+              echo "::error::$CL has no '## [$ver]' section; add the release notes before tagging"; exit 1
+            fi
+            if [ "$CMAKE_VERSION" = true ] && ! grep -q "^project(.* VERSION $ver" CMakeLists.txt; then
+              echo "::error::CMakeLists.txt project VERSION is not $ver; bump it before tagging"; exit 1
+            fi
+            ref=$tag
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $ref" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release notes
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          PROJECT: ${{ inputs.project }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: |
+          set -euo pipefail
+          ver=${TAG#v}
+          notes=$(awk -v v="$ver" 'index($0, "## [" v "]") == 1 { f = 1; next }
+                                    f && /^## \[/ { exit } f { print }' docs/CHANGELOG.md)
+          {
+            echo "# $PROJECT $TAG"
+            echo
+            echo "## Downloads"
+            echo
+            echo "- **Linux static binaries** (no dependencies):"
+            echo "  - \`$PROJECT-$TAG-linux-x86_64-static.tar.gz\`"
+            echo "  - \`$PROJECT-$TAG-linux-aarch64-static.tar.gz\` (Raspberry Pi 4/5, ARM servers)"
+            echo "- **Source code**: \`$PROJECT-$TAG-source.tar.gz\` (CMake, a C compiler and ncurses)"
+            echo
+            echo "Verify the downloads:"
+            echo
+            echo '```bash'
+            echo 'sha256sum -c SHA256SUMS'
+            echo '```'
+            echo
+            echo "## What's New"
+            echo
+            echo "$notes"
+            echo
+            echo "## Building from Source"
+            echo
+            echo '```bash'
+            echo "tar xzf $PROJECT-$TAG-source.tar.gz"
+            echo "cd $PROJECT-$TAG"
+            echo "cmake -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE"
+            echo 'cmake --build build'
+            echo './build/hack'
+            echo '```'
+          } > RELEASE_NOTES.md
+          cat RELEASE_NOTES.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: RELEASE_NOTES.md
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      TARBALL: ${{ inputs.project }}-${{ needs.prepare.outputs.tag }}-linux-${{ matrix.arch }}-static.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Static build (alpine:3.20, musl)
+        run: |
+          docker run --rm -v "$PWD":/src -w /src alpine:3.20 \
+            sh dev/ci-static-build.sh "$TAG" "${{ matrix.arch }}" dist
+          sudo chown -R "$(id -u):$(id -g)" dist
+          test -f "dist/$TARBALL"
+
+      - name: Smoke test the tarball
+        env:
+          SMOKE: ${{ inputs.smoke_expect }}
+          BINARIES: ${{ inputs.smoke_binaries }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq expect file >/dev/null
+          t=$(mktemp -d)
+          tar xzf "dist/$TARBALL" -C "$t"
+          # Every executable in the tarball must be static, in subdirectories too
+          # (protoHack's hack runs hackdir/mklev)
+          while IFS= read -r f; do
+            if file "$f" | grep -q ELF; then
+              file "$f"
+              file "$f" | grep -Eq 'statically linked|static-pie linked' \
+                || { echo "::error::${f#"$t"/} is not statically linked"; exit 1; }
+            fi
+          done < <(find "$t" -type f)
+          echo "static check passed"
+          # Each must start and keep running (a crash exits early). stdin stays
+          # open: on EOF the game saves and exits as if the terminal hung up.
+          # Killing it saves a half-started game, so each check gets a fresh
+          # unpack; otherwise the next run would try to restore that save.
+          for b in $BINARIES; do
+            s=$(mktemp -d); tar xzf "dist/$TARBALL" -C "$s"
+            rc=0; (cd "$s" && sleep 10 | TERM=xterm timeout 3 script -qec "./$b" /dev/null >/dev/null) || rc=$?
+            [ "$rc" -eq 124 ] || { echo "::error::$b exited with $rc within 3s"; exit 1; }
+            echo "start check passed: $b still running after 3s"
+          done
+          if [ -n "$SMOKE" ]; then
+            cp "$SMOKE" "$t/smoke.exp"
+            (cd "$t" && TERM=xterm expect -f smoke.exp)
+            echo "expect smoke test passed"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-${{ matrix.arch }}
+          path: dist/${{ env.TARBALL }}
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      PROJECT: ${{ inputs.project }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Source tarball and checksums
+        env:
+          SOURCE_PATHS: ${{ inputs.source_paths }}
+        run: |
+          set -euo pipefail
+          src="$PROJECT-$TAG-source.tar.gz"
+          # shellcheck disable=SC2086  # SOURCE_PATHS is a space-separated list
+          git archive --format=tar.gz --prefix="$PROJECT-$TAG/" -o "assets/$src" HEAD $SOURCE_PATHS
+          cd assets
+          mv RELEASE_NOTES.md ../RELEASE_NOTES.md
+          for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done
+          sha256sum ./*.tar.gz | sed 's| \./| |' > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          ls -la
+
+      - name: Upload assets (dry run)
+        if: inputs.dry_run
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-release-${{ env.TAG }}
+          path: |
+            assets/*
+            RELEASE_NOTES.md
+
+      - name: Publish the GitHub Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # a re-run: refresh the assets, keep the release
+            gh release upload "$TAG" assets/* --clobber
+          else
+            flags=()
+            [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+            gh release create "$TAG" assets/* --verify-tag \
+              --title "$PROJECT $TAG" --notes-file RELEASE_NOTES.md "${flags[@]}"
+          fi
+          gh release view "$TAG" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
+
+  aur:
+    needs: [prepare, publish]
+    if: ${{ inputs.aur_package != '' && !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      PKG: ${{ inputs.aur_package }}
+      AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      GIT_NAME: ${{ vars.AUR_GIT_NAME || 'Critlist' }}
+      GIT_EMAIL: ${{ vars.AUR_GIT_EMAIL || 'critlist@users.noreply.github.com' }}
+    steps:
+      - name: Bump the AUR package
+        run: |
+          set -euo pipefail
+          if [ -z "$AUR_KEY" ]; then
+            echo "::warning::AUR_SSH_PRIVATE_KEY is not set; bump $PKG by hand"
+            exit 0
+          fi
+          ver=${TAG#v}
+          pacman -Syu --noconfirm --needed git openssh cmake ncurses >/dev/null
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_KEY" > ~/.ssh/aur && chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone "ssh://aur@aur.archlinux.org/$PKG.git" aur
+          cd aur
+          url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$TAG.tar.gz"
+          sum=$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1)
+          sed -i -E "s/^pkgver=.*/pkgver=$ver/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums=\('[0-9a-f]+'\)/sha256sums=('$sum')/" PKGBUILD
+          grep -q "^pkgver=$ver$" PKGBUILD && grep -q "$sum" PKGBUILD
+          useradd -m builder && chown -R builder: .
+          # makepkg refuses root; it must build and write .SRCINFO as a user
+          su builder -c "makepkg --printsrcinfo > .SRCINFO && makepkg -f --cleanbuild --noconfirm"
+          chown -R root: .
+          git config --global --add safe.directory "$PWD"
+          if git diff --quiet; then
+            echo "AUR $PKG is already at $ver"; exit 0
+          fi
+          git -c user.name="$GIT_NAME" -c user.email="$GIT_EMAIL" \
+            commit -am "Update to $TAG"
+          git push origin HEAD:master
+          echo "AUR $PKG bumped to $ver" >> "$GITHUB_STEP_SUMMARY"

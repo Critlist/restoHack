@@ -1,6 +1,7 @@
 name: Linux Build & Security Check
 
 on:
+  workflow_call: # the Release workflow runs CI before publishing
   push:
     branches: [ "master" ]
     paths-ignore:

@@ -1,0 +1,66 @@
+# Release restoHack: Actions > Release > Run workflow (choose the bump).
+#
+# Runs the full CI, then the shared pipeline (release-pipeline.yml):
+# CHANGELOG [Unreleased] -> [x.y.z], CMake VERSION, commit + tag, static
+# x86_64/aarch64 binaries, source tarball, SHA256SUMS, GitHub Release, AUR.
+# Pushing a vX.Y.Z tag by hand releases that tag instead (its CHANGELOG
+# section and CMake VERSION must already be in place). A pull request that
+# changes the pipeline gets a dry run: everything is built and tested, and
+# the assets are attached to the run, but nothing is pushed or published.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      dry_run:
+        description: Dry run (build and test only, publish nothing)
+        type: boolean
+        default: false
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+    branches: [master]
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-pipeline.yml
+      - dev/ci-static-build.sh
+
+permissions:
+  contents: read
+
+jobs:
+  linux-ci:
+    if: github.event_name != 'pull_request'  # a PR already runs CI itself
+    uses: ./.github/workflows/linux-ci.yml
+
+  macos-ci:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/macos-ci.yml
+
+  release:
+    needs: [linux-ci, macos-ci]
+    # CI must pass; on a pull request it is skipped and the run is a dry run
+    if: >-
+      ${{ !cancelled() &&
+          (needs.linux-ci.result == 'success' || github.event_name == 'pull_request') &&
+          (needs.macos-ci.result == 'success' || github.event_name == 'pull_request') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-pipeline.yml
+    with:
+      project: restoHack
+      branch: master
+      bump: ${{ github.event_name == 'push' && '' || (inputs.bump || 'patch') }}
+      tag: ${{ github.event_name == 'push' && github.ref_name || '' }}
+      dry_run: ${{ github.event_name == 'pull_request' || inputs.dry_run == true }}
+      cmake_version: true
+      smoke_expect: .github/scripts/smoke-test.exp
+      aur_package: restohack
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

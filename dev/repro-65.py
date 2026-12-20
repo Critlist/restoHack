@@ -23,14 +23,14 @@ import time
 import pexpect
 import pyte
 
-WAN_DIGGING, RIN_TELEPORT_CONTROL = 167, 194
+WAN_DIGGING, RIN_TELEPORT_CONTROL, FOOD_RATION = 167, 194, 2  # hack.onames.h
 ROWS, COLS = 24, 80
 
 
 class Game:
     def __init__(self, binary, log):
         env = dict(os.environ, SHOPTYPE='=', TERM='vt100',
-                   INVENT=f'{WAN_DIGGING},{RIN_TELEPORT_CONTROL}',
+                   INVENT=f'{WAN_DIGGING},{RIN_TELEPORT_CONTROL},{FOOD_RATION},{FOOD_RATION}',
                    ASAN_OPTIONS='abort_on_error=0:halt_on_error=1')
         self.screen = pyte.Screen(COLS, ROWS)
         self.stream = pyte.ByteStream(self.screen)
@@ -106,8 +106,13 @@ def positions(g):
 def main():
     binary = os.path.abspath(sys.argv[1])
     tries = int(sys.argv[2]) if len(sys.argv) > 2 else 40
-    log = open(os.path.join(tempfile.gettempdir(), 'repro-65.log'), 'wb')  # raw pty output
-    # A leftover save (e.g. from a hangup) would be restored instead
+    log = open(os.path.join(tempfile.gettempdir(), f'repro-65.{os.getpid()}.log'), 'wb')  # raw pty output
+    # A leftover save (e.g. from a hangup) would be restored instead, so the
+    # save dir is emptied: only ever do that in a CMake build directory,
+    # never next to an installed game with real players' saves.
+    if not os.path.exists(os.path.join(os.path.dirname(binary), 'CMakeCache.txt')):
+        print('refusing: point this at a hack in a CMake build directory')
+        return 2
     savedir = os.path.join(os.path.dirname(binary), 'hackdir', 'save')
     for root, _, files in os.walk(savedir):
         for f in files:
@@ -143,6 +148,12 @@ def main():
     for attempt in range(tries):
         if not g.alive():
             break
+        # Each ^T costs 100 nutrition; eat before hunger stops teleporting
+        if 'Hungry' in g.screen.display[ROWS - 1] or 'Weak' in g.screen.display[ROWS - 1]:
+            food = inv_letter(g, r'food ration')
+            if food:
+                g.send('e' + food, 1.0)
+                g.more()
         me, others = positions(g)
         shop = g.text().count('=') >= 3   # forced ring shop: '=' items
         if others and shop:

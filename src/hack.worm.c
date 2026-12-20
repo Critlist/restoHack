@@ -146,6 +146,23 @@ void cutworm(struct monst *mtmp, xchar x, xchar y,
   if (!wtmp)
     return; /* MODERN: defensive check against null worm segment */
   if (wtmp->wx == x && wtmp->wy == y) {
+    /* Modern (bounty #19): if this tail is also the worm's only segment
+       (its head was moved off it, e.g. by mnexto() at game start), freeing
+       it left wsegs[] NULL and wheads[] dangling -> wormsee panic or
+       use-after-free.  The worm still loses the segment at (x,y), but its
+       head keeps the one segment every worm needs, under the head as
+       initworm() sets it. */
+    if (wtmp == wheads[tmp] || !wtmp->nseg) {
+      xchar ox = wtmp->wx, oy = wtmp->wy;
+      boolean odispl = wtmp->wdispl;
+
+      wtmp->wx = mtmp->mx;
+      wtmp->wy = mtmp->my;
+      wtmp->wdispl = 0;
+      if (odispl)
+        newsym(ox, oy);
+      return;
+    }
     wsegs[tmp] = wtmp->nseg;
     remseg(wtmp);
     return;

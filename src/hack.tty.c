@@ -428,7 +428,9 @@ char readchar(void) {
   int sym;
 
   (void)fflush(stdout);
-  if ((sym = getchar()) == EOF)
+  /* Original 1984: if((sym = getchar()) == EOF)
+   * Modern: see rh_hold_getchar() */
+  if ((sym = rh_hold_getchar()) == EOF)
 #ifdef NR_OF_EOFS
   { /*
      * Some SYSV systems seem to return EOFs for various reasons

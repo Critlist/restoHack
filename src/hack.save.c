@@ -1086,6 +1086,7 @@ static const int rh_hold_sigs[] = {SIGHUP, SIGTERM, SIGQUIT, SIGINT};
 static void (*rh_hold_old[RH_NHOLD])(int);
 static volatile sig_atomic_t rh_held[RH_NHOLD];
 static int rh_hold_depth = 0;
+static int rh_hold_eofs = 0; /* rh_hold_eof() answers in this hold */
 
 static void rh_defer(int sig) {
   int i;
@@ -1101,6 +1102,7 @@ void rh_hold_hangups(void) {
 
   if (rh_hold_depth++ > 0)
     return;
+  rh_hold_eofs = 0;
   for (i = 0; i < RH_NHOLD; i++) {
     rh_held[i] = 0;
     rh_hold_old[i] = signal(rh_hold_sigs[i], rh_defer);
@@ -1129,12 +1131,45 @@ void rh_release_hangups(int deliver) {
  * treat the end of input as a hangup, delivered on release. Bounded, in
  * case something in the section keeps asking. */
 int rh_hold_eof(void) {
-  static int eofs = 0;
-
-  if (rh_hold_depth <= 0 || ++eofs > 100)
+  if (rh_hold_depth <= 0 || ++rh_hold_eofs > 100)
     return (0);
   rh_held[0] = 1; /* rh_hold_sigs[0] is SIGHUP */
   return (1);
+}
+
+/* Modern: getchar() for readchar(). Inside a held section a hangup or
+ * SIGTERM that has arrived must not wait for a key (at a --More-- in a
+ * level change): a server shutdown sends SIGTERM and then SIGKILL. So if
+ * one is held already, report end of input at once; otherwise wait with
+ * the deferring handler installed without SA_RESTART, so that the signal
+ * ends the read (EINTR -> EOF). readchar() then takes the rh_hold_eof()
+ * path, the section finishes and the save happens on release. Only this
+ * read is interruptible: other reads, and all reads outside held
+ * sections, keep the restarting handlers they had. */
+int rh_hold_getchar(void) {
+#ifdef SA_RESTART
+  struct sigaction sa;
+  int c, i;
+
+  if (rh_hold_depth <= 0)
+    return (getchar());
+  if (rh_held[0] || rh_held[1]) /* rh_hold_sigs[0..1]: SIGHUP, SIGTERM */
+    return (EOF);
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = rh_defer;
+  (void)sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0; /* no SA_RESTART */
+  for (i = 0; i < 2; i++)
+    (void)sigaction(rh_hold_sigs[i], &sa, (struct sigaction *)0);
+  c = (rh_held[0] || rh_held[1]) ? EOF : getchar();
+  for (i = 0; i < 2; i++)
+    (void)signal(rh_hold_sigs[i], rh_defer); /* restarting again */
+  if (c == EOF && (rh_held[0] || rh_held[1]))
+    clearerr(stdin); /* interrupted, not a real end of file */
+  return (c);
+#else
+  return (getchar());
+#endif /* SA_RESTART */
 }
 
 /**
@@ -1359,6 +1394,25 @@ int dosave0(int hu) {
     return (save_refused(hu, -1, tmpfile));
   }
 
+  /* Modern: SAVEF.tmp may hold a finished save that could neither become
+   * SAVEF nor be kept under a kept-save name (see the rename() below);
+   * creat() would truncate it. Try to keep it now, else refuse. */
+  if ((ofd = open(tmpfile, O_RDONLY | O_NONBLOCK)) >= 0) { /* no FIFO wait */
+    const char *why;
+    int ok = rh_check_file(ofd, RH_KIND_SAVE, 0, &why);
+
+    rh_mem_free();
+    (void)close(ofd);
+    if (ok && !keep_save_file(tmpfile)) {
+      if (!hu)
+        pline("Not saved: %s holds a saved game; move it first.", tmpfile);
+      return (save_refused(hu, -1, tmpfile));
+    }
+    if (ok && !hu)
+      pline("An older saved game in %s was kept as %s.", tmpfile,
+            outdated_save_name);
+  }
+
   /* Create temporary file for atomic save */
   if ((fd = creat(tmpfile, FMASK)) < 0) {
     if (!hu)
@@ -1521,8 +1575,10 @@ int dosave0(int hu) {
       if (!hu)
         pline("Could not save as %s; your game was kept as %s.", SAVEF,
               outdated_save_name);
-    } else if (!hu)
+    } else if (!hu) {
       pline("Could not save as %s; your game is in %s.", SAVEF, tmpfile);
+      pline("Move it before you play again: it is not offered on restart.");
+    }
     warned = !hu;
   }
   if (warned && flags.toplin == 1) /* Modern: show a warning above first */

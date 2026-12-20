@@ -243,8 +243,11 @@ void goto_level(int newlevel, boolean at_stairs) {
     if ((mtmp = m_at(u.ux, u.uy)))
       mnexto(mtmp); /* riv05!a3 */
   }
-  rh_release_hangups(1); /* Modern: the level change is complete, see above */
   flags.nscrinh = 0;
+  /* Modern: the level change is complete (nscrinh too, which a save keeps
+   * in flags), see above. Before setsee()/docrt(), which a restore redoes,
+   * and before pickup(), which may prompt. */
+  rh_release_hangups(1);
   setsee();
   seeobjs(); /* make old cadavers disappear - riv05!a3 */
   docrt();

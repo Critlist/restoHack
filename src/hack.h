@@ -399,6 +399,7 @@ extern int rh_save_writing, rh_save_werr;
 extern void rh_hold_hangups(void);
 extern void rh_release_hangups(int deliver);
 extern int rh_hold_eof(void);
+extern int rh_hold_getchar(void);
 extern void rh_note_level(int lev);
 extern boolean level_toolong[];
 extern struct permonst *vault_guard_pm(void); /* hack.vault.c */

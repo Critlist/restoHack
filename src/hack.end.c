@@ -10,6 +10,7 @@
  */
 
 #include "hack.h"
+#include <errno.h> /* Modern: EINTR in quit_answer() */
 #include <signal.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -41,10 +42,39 @@ const char *ordin(int n); /* MODERN: const because returns string literals */
 
 xchar maxdlevel = 1;
 
+/*
+ * Modern (bounty #22): when ^C arrives the main loop is usually blocked in
+ * getchar(). Calling getchar() again from the SIGINT handler re-entered
+ * stdio and desynced stdin's buffer, so the key after the 'n' answer came
+ * back as a stale byte. From the handler, read the answer straight from
+ * fd 0 instead, leaving the stdio buffer alone; the interrupted getchar()
+ * then resumes and gets the next key. The prompt and its answer are the
+ * same as in 1985.
+ */
+static volatile sig_atomic_t quit_from_signal;
+
+static char quit_answer(void) {
+  unsigned char c;
+  ssize_t n;
+
+  if (!quit_from_signal)
+    return readchar();
+  (void)fflush(stdout);
+  do
+    n = read(0, &c, 1);
+  while (n < 0 && errno == EINTR);
+  if (n <= 0)
+    end_of_input(); /* same as readchar() on EOF */
+  if (flags.toplin == 1)
+    flags.toplin = 2;
+  return (char)c;
+}
+
 int doquit(void) {
   (void)signal(SIGINT, SIG_IGN);
   pline("Really quit?");
-  if (readchar() != 'y') {
+  /* Original 1984: if(readchar() != 'y') { */
+  if (quit_answer() != 'y') { /* Modern: see quit_answer() (bounty #22) */
     (void)signal(SIGINT, done1);
     clrlin();
     (void)fflush(stdout);
@@ -59,7 +89,9 @@ int doquit(void) {
 
 void done1(int sig) {
   (void)sig;
+  quit_from_signal = 1; /* Modern: answer via read(2), see quit_answer() */
   doquit();
+  quit_from_signal = 0;
 }
 
 int done_stopprint;

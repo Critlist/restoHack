@@ -415,18 +415,13 @@ int pickup(int all) {
 
       if (!all) {
         char c;
-        int retries = 0;
 
         pline("Pick up %s ? [ynaq]", doname(obj));
-        while (!index("ynaq ", (c = readchar()))) {
-          if (++retries >
-              100) { /* MODERN: prevent DoS via infinite input loop */
-            pline("Too many invalid inputs - assuming 'no'.");
-            c = 'n';
-            break;
-          }
+        /* Modern (bounty #26): wait for a valid key as 1985 did; the
+         * 100-invalid-keys cap is gone. EOF/hangup never reach this loop:
+         * readchar() leaves via end_of_input() and SIGHUP via hangup(). */
+        while (!index("ynaq ", (c = readchar())))
           bell();
-        }
         if (c == 'q')
           return (0);
         if (c == 'n')

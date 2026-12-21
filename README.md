@@ -79,13 +79,13 @@ Download the static binary from [Releases](https://github.com/Critlist/restoHack
 ```bash
 mkdir -p ~/Games/restohack
 cd ~/Games/restohack
-tar -xzf restoHack-*-linux-x86_64-static.tar.gz
+tar -xzf restoHack-*-linux-x86_64-static.tar.gz   # or -linux-aarch64-static
 ./run-hack.sh
 ```
 
 *Note: As of v1.1.1, we provide separate binary and source tarballs instead of hybrid packages.*
 
-*(static binary, no dependencies required)*
+*(static binaries for x86_64 and aarch64, e.g. Raspberry Pi 4/5; no dependencies required)*
 
 Also available on [itch.io](https://critlist.itch.io/restohack) — no compiling required.
 
@@ -136,13 +136,16 @@ terminal. A free Steam release is planned once the Windows build is stable.
 
 ## Current Status
 
-v1.1.8 — Stable Release
-Fixes from a community code review (a level-placement hang, a double `close()`, unreachable `panic()` guards), save/restore memory leaks, waiting out a too-small terminal instead of exiting, and an optional `qwertz` key layout. See [CHANGELOG](docs/CHANGELOG.md).
+v1.1.9 — Stable Release
+Saved games now survive game updates (save format 3, validated before loading; a save is never deleted). A bug bounty before release found and fixed 26 bugs: memory errors, crashes, save loss on hangups and full disks, and places where the restoration had drifted from 1985. Static binaries now ship for x86_64 and aarch64. See [CHANGELOG](docs/CHANGELOG.md).
 
 ---
 
 ## Recent Fixes
 
+* **Saves Survive Updates** – Save format 3: a checked header, stable monster IDs and full validation; out-of-date or damaged saves are kept, never deleted
+* **Bug Bounty** – 26 bugs verified and fixed before v1.1.9, including saves lost or corrupted by hangups, signals and full disks
+* **Back to 1985** – Restored behaviour the modernization had changed: green glass, fleeing nymphs, Esc to cancel naming, shopkeeper names
 * **aarch64 Crash** – Fixed segfault after character selection on aarch64 Ubuntu (reported by [@Filipsys](https://github.com/Filipsys))
 * **Save System Safety** – Version 2 save format with pointer serialization
 * **Ubuntu Fix** – Resolved PATH resolution bug preventing game launch on Ubuntu 22.04/24.04

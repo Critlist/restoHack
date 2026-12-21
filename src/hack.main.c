@@ -104,7 +104,13 @@ static int outdated_name(char *buf, size_t size, int n) {
 }
 
 /* Modern: rename SAVEF to a free "<SAVEF>.outdated[.N]"; 1 on success */
-int move_outdated_save(void) {
+int move_outdated_save(void) { return (keep_save_file(SAVEF)); }
+
+/* Modern: rename the file from to a free "<SAVEF>.outdated[.N]", the names
+ * offer_kept_save() looks at; 1 on success (the name is then in
+ * outdated_save_name). Also used by dosave0() for a finished save that
+ * cannot be renamed to SAVEF. */
+int keep_save_file(const char *from) {
   char newname[OUTDATED_NSIZ];
   struct stat st;
   int n;
@@ -116,7 +122,7 @@ int move_outdated_save(void) {
       continue; /* taken: never clobber an existing file */
     if (errno != ENOENT)
       return (0); /* cannot tell whether it exists; do not risk it */
-    if (rename(SAVEF, newname) != 0)
+    if (rename(from, newname) != 0)
       return (0);
     (void)snprintf(outdated_save_name, sizeof(outdated_save_name), "%s",
                    newname);

@@ -107,6 +107,7 @@ static void done_intr(int sig) {
 static void done_hangup(int sig) {
   done_hup++;
   (void)signal(SIGHUP, SIG_IGN);
+  (void)signal(SIGTERM, SIG_IGN); /* Modern: SIGTERM is a hangup, see done() */
   done_intr(sig);
 }
 
@@ -158,6 +159,10 @@ void done(const char *st1) {
   (void)signal(SIGINT, done_intr);
   (void)signal(SIGQUIT, done_intr);
   (void)signal(SIGHUP, done_hangup);
+  /* Modern: SIGTERM, which since 2025 also runs hangup() (hack.main.c), is
+   * handled here like SIGHUP; it used to save the dying character from the
+   * tombstone (dosave0()), who then restored with 0 hit points. */
+  (void)signal(SIGTERM, done_hangup);
   if (*st1 == 'q' && u.uhp < 1) {
     st1 = "died";
     killer = "quit while already on Charon's boat";
@@ -663,6 +668,7 @@ ordin(int n) {
 void clearlocks(void) {
   int x;
   (void)signal(SIGHUP, SIG_IGN);
+  (void)signal(SIGTERM, SIG_IGN); /* Modern: SIGTERM is a hangup, see done() */
 
   /* MODERN ADDITION (2025): Clean up memory for sanitizers */
   cleanup_all_engravings();

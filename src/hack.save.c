@@ -242,6 +242,7 @@ static int (*restore_timeout_fn(rh_u32_t id))(void) {
 }
 
 extern char SAVEF[], nul[];
+extern struct obj *billobjs; /* Modern: rh_level_fits() */
 extern struct obj *restobjchn(int fd);
 extern struct monst *restmonchn(int fd);
 extern int dosave0(int hu);
@@ -1062,6 +1063,210 @@ void rh_load_failed(const char *why) {
     restore_failed(why);
   panic("Bad level data: %s.", why);
 }
+/**
+ * MODERN ADDITION (2026): Hold hangup-style signals in critical sections
+ * WHY: hangup() saves the game (dosave0(1)). Arriving in the middle of a
+ *      save it re-entered dosave0() on freed lists; arriving in the middle
+ *      of a level change (goto_level()) it saved a half-changed game that
+ *      the restore refuses. The 1985 code ignored only SIGHUP and SIGINT,
+ *      and only inside dosave0(), and never restored them when a save
+ *      failed; the modern SIGTERM/SIGQUIT handlers were not covered at all.
+ * HOW: One rule for SIGHUP, SIGTERM, SIGQUIT and SIGINT: while held, they
+ *      are only recorded; rh_release_hangups() puts the previous handlers
+ *      back and, with deliver, raises what arrived meanwhile, so a hangup
+ *      is acted on (and saves a consistent game) as soon as the critical
+ *      section ends. Every return path of a section releases. done()
+ *      installs its own handlers, as in 1985, and never returns.
+ * PRESERVES: Outside dosave0() and goto_level() nothing changes, and a
+ *      signal whose handler was SIG_IGN stays ignored.
+ * ADDS: No re-entry, no lost hangup, no half-changed save.
+ */
+static const int rh_hold_sigs[] = {SIGHUP, SIGTERM, SIGQUIT, SIGINT};
+#define RH_NHOLD ((int)(sizeof rh_hold_sigs / sizeof rh_hold_sigs[0]))
+static void (*rh_hold_old[RH_NHOLD])(int);
+static volatile sig_atomic_t rh_held[RH_NHOLD];
+static int rh_hold_depth = 0;
+static int rh_hold_eofs = 0; /* rh_hold_eof() answers in this hold */
+
+static void rh_defer(int sig) {
+  int i;
+
+  for (i = 0; i < RH_NHOLD; i++)
+    if (rh_hold_sigs[i] == sig)
+      rh_held[i] = 1;
+  (void)signal(sig, rh_defer); /* System V signal() resets the handler */
+}
+
+void rh_hold_hangups(void) {
+  int i;
+
+  if (rh_hold_depth++ > 0)
+    return;
+  rh_hold_eofs = 0;
+  for (i = 0; i < RH_NHOLD; i++) {
+    rh_held[i] = 0;
+    rh_hold_old[i] = signal(rh_hold_sigs[i], rh_defer);
+  }
+}
+
+void rh_release_hangups(int deliver) {
+  int i;
+
+  if (rh_hold_depth <= 0 || --rh_hold_depth > 0)
+    return;
+  for (i = 0; i < RH_NHOLD; i++)
+    if (rh_hold_old[i] != SIG_ERR)
+      (void)signal(rh_hold_sigs[i], rh_hold_old[i]);
+  for (i = 0; i < RH_NHOLD; i++) /* SIGHUP first: it saves and exits */
+    if (rh_held[i]) {
+      rh_held[i] = 0;
+      if (deliver)
+        (void)raise(rh_hold_sigs[i]);
+    }
+}
+
+/* Modern: the terminal went away (end of input) inside a held section.
+ * Ending the game there (end_of_input()) would lose it; instead let the
+ * section finish (readchar() returns a newline, which ends --More--) and
+ * treat the end of input as a hangup, delivered on release. Bounded, in
+ * case something in the section keeps asking. */
+int rh_hold_eof(void) {
+  if (rh_hold_depth <= 0 || ++rh_hold_eofs > 100)
+    return (0);
+  rh_held[0] = 1; /* rh_hold_sigs[0] is SIGHUP */
+  return (1);
+}
+
+/* Modern: getchar() for readchar(). Inside a held section a hangup or
+ * SIGTERM that has arrived must not wait for a key (at a --More-- in a
+ * level change): a server shutdown sends SIGTERM and then SIGKILL. So if
+ * one is held already, report end of input at once; otherwise wait with
+ * the deferring handler installed without SA_RESTART, so that the signal
+ * ends the read (EINTR -> EOF). readchar() then takes the rh_hold_eof()
+ * path, the section finishes and the save happens on release. Only this
+ * read is interruptible: other reads, and all reads outside held
+ * sections, keep the restarting handlers they had. */
+int rh_hold_getchar(void) {
+#ifdef SA_RESTART
+  struct sigaction sa;
+  int c, i;
+
+  if (rh_hold_depth <= 0)
+    return (getchar());
+  if (rh_held[0] || rh_held[1]) /* rh_hold_sigs[0..1]: SIGHUP, SIGTERM */
+    return (EOF);
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = rh_defer;
+  (void)sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0; /* no SA_RESTART */
+  for (i = 0; i < 2; i++)
+    (void)sigaction(rh_hold_sigs[i], &sa, (struct sigaction *)0);
+  c = (rh_held[0] || rh_held[1]) ? EOF : getchar();
+  for (i = 0; i < 2; i++)
+    (void)signal(rh_hold_sigs[i], rh_defer); /* restarting again */
+  if (c == EOF && (rh_held[0] || rh_held[1]))
+    clearerr(stdin); /* interrupted, not a real end of file */
+  return (c);
+#else
+  return (getchar());
+#endif /* SA_RESTART */
+}
+
+/**
+ * MODERN ADDITION (2026): The save writer obeys the reader's RH_MAX_CHAIN
+ * WHY: v_objchn()/v_monchn() refuse a save with more than RH_MAX_CHAIN
+ *      entries in one list, but dosave0() wrote such a save anyway, freed
+ *      the game and exited: the game was lost at the next start.
+ * HOW: dosave0() checks the lists in memory, and level_toolong[] for the
+ *      levels on disk (set by rh_note_level(), which savelev() calls before
+ *      it writes a level), before anything is written or freed, and
+ *      refuses the save if one is too long; the game goes on. Only object
+ *      and monster lists are counted: gold, traps, engravings and worm
+ *      segments are at most one per square.
+ * PRESERVES: Every save the reader accepts is written as before.
+ * ADDS: A save that could not be restored is never written.
+ */
+static int rh_objchn_fits(const struct obj *otmp) {
+  long n = 0;
+
+  for (; otmp; otmp = otmp->nobj)
+    if (++n > RH_MAX_CHAIN)
+      return (0);
+  return (1);
+}
+
+static int rh_monchn_fits(const struct monst *mtmp) {
+  long n = 0;
+
+  for (; mtmp; mtmp = mtmp->nmon)
+    if (++n > RH_MAX_CHAIN || !rh_objchn_fits(mtmp->minvent))
+      return (0);
+  return (1);
+}
+
+/* Modern: the lists of the level in memory fit in a save */
+static int rh_level_fits(void) {
+  return (rh_monchn_fits(fmon) && rh_objchn_fits(fobj) &&
+          rh_objchn_fits(billobjs));
+}
+
+void rh_note_level(int lev) {
+  if (lev >= 0 && lev <= MAXLEVEL)
+    level_toolong[lev] = !rh_level_fits();
+}
+
+/* Modern: bwrite() records write errors here while dosave0() writes */
+int rh_save_writing = 0, rh_save_werr = 0;
+static int rh_saving = 0; /* Modern: dosave0() is running */
+
+/* Modern: dosave0() gives up before anything was freed: the game goes on.
+ * Puts back the signal handlers it held (the 1985 code left SIGHUP and
+ * SIGINT ignored for the rest of the game after a failed save). */
+static int save_refused(int hu, int fd, const char *tmpfile) {
+  if (fd >= 0) {
+    (void)close(fd);
+    (void)unlink(tmpfile);
+  }
+  rh_saving = 0;
+  rh_release_hangups(!hu); /* a hangup that came meanwhile saves again */
+  return (0);
+}
+
+/**
+ * MODERN ADDITION (2026): A save that fails after the game was freed
+ * WHY: savelev()/saveobjchn()/savemonchn() free the game as they write it.
+ *      A failure after that (a full disk, 1985: panic; a write, fsync or
+ *      header error, modern: return 0) went on with freed lists, or
+ *      ended through done(), which still uses some of them (paybill()'s
+ *      shopkeeper).
+ * HOW: The unfinished temporary file is removed (an earlier save at SAVEF
+ *      is never touched: it is replaced only by the rename()), the player
+ *      is told, and the game ends at once without touching the freed game.
+ *      A hangup save just returns, and hangup() exits.
+ * PRESERVES: A failed save still ends the game, as the 1985 code did.
+ * ADDS: No use of freed memory; the reason is shown.
+ */
+static int save_lost(int hu, int fd, const char *tmpfile, const char *why) {
+  rh_save_writing = 0;
+  rh_sum_on = 0;
+  if (fd >= 0)
+    (void)close(fd);
+  (void)unlink(tmpfile);
+  invent = fcobj = 0; /* freed by the save */
+  fallen_down = 0;
+  if (!hu) {
+    pline("Error while saving: %s.", why);
+    pline("Your game could not be saved and cannot go on.");
+    if (flags.toplin == 1)
+      more();
+  }
+  clearlocks();
+  if (hu)
+    return (0);
+  settty("Your game is lost.\n");
+  exit(1);
+}
+
 /* MODERN: CONST-CORRECTNESS: settty message is read-only */
 
 int dosave(void) {
@@ -1104,6 +1309,7 @@ int dosave0(int hu) {
   int fd, ofd;
   int tmp; /* not ! */
   char tmpfile[256];
+  int warned = 0; /* Modern: a warning is on the top line */
 
   /* Modern: a hangup during dorecover() must not write the half-restored
    * game over the save being restored; leave the save as it is. Nor may a
@@ -1114,6 +1320,8 @@ int dosave0(int hu) {
       clearlocks();
     return (0);
   }
+  if (rh_saving) /* Modern: never re-enter a save in progress */
+    return (0);
 
   /**
    * MODERN ADDITION (2026): Never save over a kept out-of-date save
@@ -1143,16 +1351,74 @@ int dosave0(int hu) {
     }
   }
 
-  (void)signal(SIGHUP, SIG_IGN);
-  (void)signal(SIGINT, SIG_IGN);
+  /* Original 1984:
+   *   (void) signal(SIGHUP, SIG_IGN);
+   *   (void) signal(SIGINT, SIG_IGN);
+   * Modern: SIGHUP, SIGTERM, SIGQUIT and SIGINT are held, and put back on
+   * every path on which the game goes on; see rh_hold_hangups(). */
+  rh_hold_hangups();
+  rh_saving = 1;
+  snprintf(tmpfile, sizeof(tmpfile), "%s.tmp", SAVEF);
+
+  /**
+   * MODERN ADDITION (2026): Check what can fail before anything is freed
+   * WHY: The level loop below found a missing level file only after the
+   *      current level and the inventory had been written and freed, and
+   *      then ended the game through done() on freed lists. A list longer
+   *      than the reader accepts (RH_MAX_CHAIN) was written anyway.
+   * HOW: Both are checked first, while the game is whole. A missing level
+   *      file still ends the game "tricked" (the 1985 anti-cheat outcome);
+   *      a list too long refuses the save and the game goes on.
+   * PRESERVES: The 1985 outcome for a missing level file.
+   * ADDS: done() runs on a whole game; no save the reader would refuse.
+   */
+  for (tmp = 1; tmp <= maxdlevel; tmp++) {
+    if (tmp == dlevel || !level_exists[tmp])
+      continue;
+    if (level_toolong[tmp])
+      break;
+    glo(tmp);
+    if ((ofd = open(lock, 0)) < 0) {
+      if (!hu)
+        pline("Error while saving: cannot read %s.", lock);
+      if (!hu)
+        done("tricked");
+      return (save_refused(hu, -1, tmpfile));
+    }
+    (void)close(ofd);
+  }
+  if (tmp <= maxdlevel || !rh_level_fits() || !rh_objchn_fits(invent) ||
+      !rh_objchn_fits(fcobj) || !rh_monchn_fits(fallen_down)) {
+    if (!hu)
+      pline("Not saved: too many objects in one place.");
+    return (save_refused(hu, -1, tmpfile));
+  }
+
+  /* Modern: SAVEF.tmp may hold a finished save that could neither become
+   * SAVEF nor be kept under a kept-save name (see the rename() below);
+   * creat() would truncate it. Try to keep it now, else refuse. */
+  if ((ofd = open(tmpfile, O_RDONLY | O_NONBLOCK)) >= 0) { /* no FIFO wait */
+    const char *why;
+    int ok = rh_check_file(ofd, RH_KIND_SAVE, 0, &why);
+
+    rh_mem_free();
+    (void)close(ofd);
+    if (ok && !keep_save_file(tmpfile)) {
+      if (!hu)
+        pline("Not saved: %s holds a saved game; move it first.", tmpfile);
+      return (save_refused(hu, -1, tmpfile));
+    }
+    if (ok && !hu)
+      pline("An older saved game in %s was kept as %s.", tmpfile,
+            outdated_save_name);
+  }
 
   /* Create temporary file for atomic save */
-  snprintf(tmpfile, sizeof(tmpfile), "%s.tmp", SAVEF);
   if ((fd = creat(tmpfile, FMASK)) < 0) {
     if (!hu)
       pline("Cannot open save file. (Continue or press Q to Quit)");
     (void)unlink(tmpfile);
-    return (0);
+    return (save_refused(hu, -1, tmpfile)); /* Modern: was return (0) */
   }
   if (flags.moonphase == FULL_MOON) /* ut-sally!fletcher */
     u.uluck--;                      /* and unido!ab */
@@ -1160,6 +1426,8 @@ int dosave0(int hu) {
    * u.ustuck->m_id after it (use after free whenever you were held, e.g. by
    * an eel), so take the id first */
   ustuck_id = u.ustuck ? u.ustuck->m_id : 0;
+  rh_save_werr = 0; /* Modern: bwrite() records write errors, see there */
+  rh_save_writing = 1;
   rh_begin_file(fd, RH_KIND_SAVE); /* Modern: v3 header comes first */
   savelev(fd, dlevel);
   saveobjchn(fd, invent);
@@ -1251,14 +1519,18 @@ int dosave0(int hu) {
       continue;
     glo(tmp);
     if ((ofd = open(lock, 0)) < 0) {
-      if (!hu)
-        pline("Error while saving: cannot read %s.", lock);
-      rh_sum_on = 0; /* Modern: abandon the v3 length/CRC sum */
-      (void)close(fd);
-      (void)unlink(tmpfile);
-      if (!hu)
-        done("tricked");
-      return (0);
+      /* Original 1984:
+       *   if(!hu) pline("Error while saving: cannot read %s.", lock);
+       *   (void) close(fd);
+       *   (void) unlink(SAVEF);
+       *   if(!hu) done("tricked");
+       *   return(0);
+       * Modern: checked above while the game was whole; if it went away
+       * since, the game is already freed: see save_lost(). */
+      char why[BUFSZ];
+
+      (void)snprintf(why, sizeof why, "cannot read %s", lock);
+      return (save_lost(hu, fd, tmpfile, why));
     }
     getlev(ofd, hackpid, tmp);
     (void)close(ofd);
@@ -1267,22 +1539,27 @@ int dosave0(int hu) {
     (void)unlink(lock);
   }
   save_descr_block(fd); /* Modern: must stay last, see RH_DESCR_TAG */
-  if (!rh_end_file(fd)) { /* Modern: patch length and CRC into the header */
-    if (!hu)
-      pline("Error writing save file.");
-    (void)close(fd);
-    (void)unlink(tmpfile);
-    return (0);
+  rh_save_writing = 0;
+  /* Modern: the game has been freed; a failure from here on cannot go back
+   * to it (it used to return 0 and play on freed lists). See save_lost(). */
+  if (rh_save_werr) {
+    char why[BUFSZ];
+
+    (void)snprintf(why, sizeof why, "cannot write the save file (%s)",
+                   strerror(rh_save_werr));
+    return (save_lost(hu, fd, tmpfile, why));
   }
+  if (!rh_end_file(fd)) /* Modern: patch length and CRC into the header */
+    return (save_lost(hu, fd, tmpfile, "cannot write the save file"));
 
   /* Ensure data is written to disk before atomic rename */
 #ifdef HAVE_FSYNC
-  if (fsync(fd) != 0) {
-    if (!hu)
-      pline("Error syncing save file.");
-    (void)close(fd);
-    (void)unlink(tmpfile);
-    return (0);
+  /* Modern: the file is complete; if fsync() fails it is still renamed
+   * into place (the restore checks its length and CRC), rather than
+   * thrown away with the game. Was: pline, close, unlink, return 0. */
+  if (fsync(fd) != 0 && !hu) {
+    pline("Warning: the save file may not have reached the disk.");
+    warned = 1;
   }
 #endif
 
@@ -1290,11 +1567,22 @@ int dosave0(int hu) {
 
   /* Atomic rename from temporary to final save file */
   if (rename(tmpfile, SAVEF) != 0) {
-    if (!hu)
-      pline("Error finalizing save file.");
-    (void)unlink(tmpfile);
-    return (0);
+    /* Modern: the finished save cannot become SAVEF (it used to be
+     * deleted, and play went on with the freed game). Keep it under a
+     * kept-save name, which the next start offers to restore, or, failing
+     * that, where it is. Was: pline, unlink(tmpfile), return 0. */
+    if (keep_save_file(tmpfile)) {
+      if (!hu)
+        pline("Could not save as %s; your game was kept as %s.", SAVEF,
+              outdated_save_name);
+    } else if (!hu) {
+      pline("Could not save as %s; your game is in %s.", SAVEF, tmpfile);
+      pline("Move it before you play again: it is not offered on restart.");
+    }
+    warned = !hu;
   }
+  if (warned && flags.toplin == 1) /* Modern: show a warning above first */
+    more();
 
   glo(dlevel);
   (void)unlink(lock); /* get rid of current level --jgm */

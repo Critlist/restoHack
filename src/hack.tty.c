@@ -433,7 +433,9 @@ char readchar(void) {
   int sym;
 
   (void)fflush(stdout);
-  if ((sym = getchar()) == EOF)
+  /* Original 1984: if((sym = getchar()) == EOF)
+   * Modern: see rh_hold_getchar() */
+  if ((sym = rh_hold_getchar()) == EOF)
 #ifdef NR_OF_EOFS
   { /*
      * Some SYSV systems seem to return EOFs for various reasons
@@ -446,11 +448,17 @@ char readchar(void) {
       if ((sym = getchar()) != EOF)
         goto noteof;
     }
-    end_of_input();
+    if (!rh_hold_eof()) /* Modern: see rh_hold_eof() */
+      end_of_input();
+    sym = '\n';
   noteof:;
   }
 #else
-    end_of_input();
+  {
+    if (!rh_hold_eof()) /* Modern: see rh_hold_eof() */
+      end_of_input();
+    sym = '\n';
+  }
 #endif /* NR_OF_EOFS */
   if (flags.toplin == 1)
     flags.toplin = 2;

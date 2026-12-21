@@ -377,6 +377,7 @@ extern int uptodate(int fd);
 /* Modern: out-of-date save handling, see hack.main.c */
 #define OUTDATED_NSIZ (PL_NSIZ + 32) /* SAVEF + ".outdated.999" + slack */
 extern int move_outdated_save(void);
+extern int keep_save_file(const char *from); /* Modern: hack.main.c */
 extern int outdated_save_stuck;
 extern char outdated_save_name[];
 /* Modern: save format version 3, see hack.save.c */
@@ -394,6 +395,14 @@ extern unsigned rh_mon_id(const struct permonst *pm);
 extern struct permonst *rh_mon_pm(unsigned id);
 extern void restore_failed(const char *why);
 extern void rh_load_failed(const char *why);
+/* Modern: save robustness, see dosave0() and rh_hold_hangups() */
+extern int rh_save_writing, rh_save_werr;
+extern void rh_hold_hangups(void);
+extern void rh_release_hangups(int deliver);
+extern int rh_hold_eof(void);
+extern int rh_hold_getchar(void);
+extern void rh_note_level(int lev);
+extern boolean level_toolong[];
 extern struct permonst *vault_guard_pm(void); /* hack.vault.c */
 extern int egd_ok(const void *extra);          /* hack.vault.c */
 extern unsigned engr_rec_size(void);           /* hack.engrave.c */

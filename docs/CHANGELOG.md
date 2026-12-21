@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.9] - 2026-12-21
+
 ### Added
 
 - Release pipeline: Actions > Release > Run workflow cuts a release in one step. It runs the full CI, moves the `[Unreleased]` notes under the new version, bumps CMake's VERSION, tags, builds static musl binaries for **x86_64 and aarch64**, smoke tests them, and publishes the GitHub Release with the source tarball and SHA-256 checksums, then bumps the AUR package. The pipeline is shared with protoHack. `dev/release.sh` now stops after pushing the tag. (#68)

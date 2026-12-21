@@ -268,7 +268,10 @@ int movecmd(char sym) /* also sets u.dz, but returns false for <> */
   char *dp;
 
   u.dz = 0;
-  if (!(dp = index(sdir, sym)))
+  /* Original 1984: if (!(dp = index(sdir, sym))) */
+  /* Modern (bounty #12): NUL is not a direction; index() would find sdir's
+     terminator and xdir/ydir/zdir[10] would be read out of bounds */
+  if (!sym || !(dp = index(sdir, sym)))
     return (0);
   u.dx = xdir[dp - sdir];
   u.dy = ydir[dp - sdir];

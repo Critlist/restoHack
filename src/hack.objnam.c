@@ -10,8 +10,10 @@
  */
 
 #include "hack.h"
+#include <limits.h> /* Modern: INT_MAX for wish_atoi() */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h> /* Modern: strtol() for wish_atoi() */
 #include <string.h>
 /* MODERN ADDITION (2025): Safe string operation functions
  * WHY: Original sprintf/strcpy/strcat unsafe with potential buffer overflows
@@ -452,6 +454,20 @@ char *Doname(struct obj *obj) {
 const char *const wrp[] = {"wand", "ring", "potion", "scroll", "gem"};
 char wrpsym[] = {WAND_SYM, RING_SYM, POTION_SYM, SCROLL_SYM, GEM_SYM};
 
+/* Modern (bounty #2): atoi() with the result kept within -INT_MAX..INT_MAX.
+   atoi() overflow is undefined, and a wished-for "-2147483648" gave INT_MIN,
+   which readobjnam() later negates (UB).  Same syntax as atoi(); every value
+   1985 could represent parses exactly as before. */
+static int wish_atoi(const char *s) {
+  long v = strtol(s, (char **)0, 10);
+
+  if (v > INT_MAX)
+    v = INT_MAX;
+  if (v < -INT_MAX)
+    v = -INT_MAX;
+  return ((int)v);
+}
+
 struct obj *readobjnam(char *bp) {
   char *p;
   int i;
@@ -478,7 +494,7 @@ struct obj *readobjnam(char *bp) {
     bp += 2;
   }
   if (!cnt && digit(*bp)) {
-    cnt = atoi(bp);
+    cnt = wish_atoi(bp); /* Original 1984: cnt = atoi(bp); */
     while (digit(*bp))
       bp++;
     while (*bp == ' ')
@@ -489,7 +505,7 @@ struct obj *readobjnam(char *bp) {
 
   if (*bp == '+' || *bp == '-') {
     spesgn = (*bp++ == '+') ? 1 : -1;
-    spe = atoi(bp);
+    spe = wish_atoi(bp); /* Original 1984: spe = atoi(bp); */
     while (digit(*bp))
       bp++;
     while (*bp == ' ')
@@ -502,7 +518,7 @@ struct obj *readobjnam(char *bp) {
       else
         *p = 0;
       p++;
-      spe = atoi(p);
+      spe = wish_atoi(p); /* Original 1984: spe = atoi(p); */
       while (digit(*p))
         p++;
       if (strcmp(p, ")"))

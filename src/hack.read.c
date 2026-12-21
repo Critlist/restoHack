@@ -191,11 +191,20 @@ int doread(void) {
         /* MODERN: Ensure null termination and prevent buffer overflow */
         buf[BUFSZ - 1] = '\0';
       } while (strlen(buf) != 1 || !monstersym(*buf));
-    if (!index(fut_geno, *buf))
+    /* Original 1984:
+     *   if (!index(fut_geno, *buf)) charcat(fut_geno, *buf);
+     *   if (!index(genocided, *buf)) charcat(genocided, *buf);
+     *   else { ...
+     */
+    /* Modern (bounty #15): charcat() does not check for room; only append
+       while the 60-byte array has space (it can fill only from junk letters
+       in the wizard-mode GENOCIDED variable) */
+    if (!index(fut_geno, *buf) && strlen(fut_geno) < sizeof(fut_geno) - 1)
       charcat(fut_geno, *buf);
-    if (!index(genocided, *buf))
-      charcat(genocided, *buf);
-    else {
+    if (!index(genocided, *buf)) {
+      if (strlen(genocided) < sizeof(genocided) - 1) /* Modern (bounty #15) */
+        charcat(genocided, *buf);
+    } else {
       pline("Such monsters do not exist in this world.");
       break;
     }

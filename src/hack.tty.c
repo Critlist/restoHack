@@ -51,6 +51,7 @@ static const char rcsid[] __attribute__((unused)) = "$FreeBSD$"; /* Original 198
  */
 
 #include "hack.h"
+#include <limits.h> /* Modern: INT_MAX for the count-prefix clamp */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -400,7 +401,11 @@ char *parse(void) {
   else
     home();
   while ((foo = readchar()) >= '0' && foo <= '9')
-    multi = 10 * multi + foo - '0';
+    /* Original 1984: multi = 10 * multi + foo - '0'; */
+    /* Modern (bounty #1): stop accumulating before int overflow (UB); extra
+       digits past ~214 million are read and ignored */
+    if (multi <= (INT_MAX - 9) / 10)
+      multi = 10 * multi + foo - '0';
   if (multi) {
     multi--;
     save_cm = inputline;

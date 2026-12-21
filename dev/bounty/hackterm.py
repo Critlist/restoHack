@@ -21,23 +21,27 @@ import shutil
 import signal
 import subprocess
 import sys
+import termios
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 RUNS = Path(os.environ.get("BOUNTY_RUNS", HERE / "runs")).resolve()
+# build.sh puts its builds here (gitignored); same override variable.
 DEFAULT_BUILD_ROOT = Path(os.environ.get(
-    "BOUNTY_BUILD_ROOT", "/tmp/claude-1000/s/496180637033/scratchpad/bounty"))
+    "BOUNTY_BUILD_ROOT", HERE / "build-asan"))
 DEFAULT_BINARY = {
-    "restohack": DEFAULT_BUILD_ROOT / "build-asan" / "hack",
-    "protohack": DEFAULT_BUILD_ROOT / "proto-asan" / "hack",
+    "restohack": DEFAULT_BUILD_ROOT / "resto" / "hack",
+    "protohack": DEFAULT_BUILD_ROOT / "proto" / "hack",
 }
 DEFAULT_COMP = {"restohack": "rh", "protohack": "ph"}
 COLS, ROWS = 80, 24
 CLASSES = "TSFKCW"  # Tourist Speleologist Fighter Knight Cave-man Wizard
 QUIET_S = 0.15      # screen must be unchanged this long ...
 MAX_WAIT_S = 3.0    # ... or we stop waiting after this long
+START_TIMEOUT_S = float(os.environ.get("BOUNTY_START_TIMEOUT", "20"))
+START_STALL_S = 6.0  # give up on start-up sooner if nothing changes this long
 KEY_GAP_S = 0.01    # pause between the keys of one send
 # Criticality weights (README "Scoring")
 SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
@@ -132,10 +136,36 @@ def send_bytes(sess, data, gap=KEY_GAP_S):
 
 # ------------------------------------------------------------------ keys
 
-def parse_keys(s):
+def pane_tty_chars(sess):
+    """(erase, kill) bytes of the game's terminal, read from the pane's pty.
+    The game takes its erase and kill characters from these settings
+    (restoHack src/hack.tty.c), so \\b and \\k send exactly what it expects.
+    The tmux default is erase ^? (DEL) and kill ^U."""
+    erase, kill = 0x7F, 0x15
+    if not sess:
+        return erase, kill
+    tty = tmux("display-message", "-p", "-t", f"={sess}:", "#{pane_tty}",
+               check=False).stdout.strip()
+    with contextlib.suppress(OSError, termios.error):
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            cc = termios.tcgetattr(fd)[6]
+        finally:
+            os.close(fd)
+        e, k = (c if isinstance(c, int) else ord(c)
+                for c in (cc[termios.VERASE], cc[termios.VKILL]))
+        # 0 or 0xff means "disabled"; keep the defaults then
+        erase = e if e not in (0, 0xFF) else erase
+        kill = k if k not in (0, 0xFF) else kill
+    return erase, kill
+
+
+def parse_keys(s, sess=None):
     """Literal text with escapes: ^X = Ctrl-X (^[ = Esc, ^? = DEL),
     \\e Esc, \\n LF, \\r CR (Enter), \\t Tab, \\s space, \\^ literal ^,
-    \\\\ literal backslash, \\xHH any byte."""
+    \\\\ literal backslash, \\xHH any byte, \\b erase one character and
+    \\k erase the line (the pane's erase and kill characters)."""
+    tty_chars = None
     out = bytearray()
     i = 0
     while i < len(s):
@@ -155,6 +185,11 @@ def parse_keys(s):
                       "^": ord("^"), "\\": ord("\\")}
             if n in simple:
                 out.append(simple[n])
+                i += 2
+            elif n in "bk":
+                if tty_chars is None:
+                    tty_chars = pane_tty_chars(sess)
+                out.append(tty_chars[0] if n == "b" else tty_chars[1])
                 i += 2
             elif n == "x" and re.match(r"[0-9a-fA-F]{2}$", s[i + 2:i + 4]):
                 out.append(int(s[i + 2:i + 4], 16))
@@ -289,14 +324,19 @@ def is_map(screen):
     return bool(lines) and bool(MAP_RE.search(lines[-1]))
 
 
-def drive_startup(sess, cls, pname, timeout=40.0):
-    """Answer start-up prompts until the first map screen.
-    Returns (screen, answers given)."""
+def drive_startup(sess, cls, pname, timeout=START_TIMEOUT_S,
+                  stall=START_STALL_S):
+    """Answer start-up prompts until the first map screen.  Gives up after
+    `timeout` seconds, or sooner when the screen shows no prompt we know and
+    has not changed for `stall` seconds.  Returns (screen, answers given)."""
     steps = []
     deadline = time.monotonic() + timeout
     answered = {}
+    stalled_screen, stalled_since = None, time.monotonic()
     while time.monotonic() < deadline:
         screen = wait_quiet(sess, quiet=0.3, max_wait=3.0)
+        if screen != stalled_screen:
+            stalled_screen, stalled_since = screen, time.monotonic()
         info = pane_info(sess)
         if info is None or info["dead"]:
             return screen, steps + ["game exited during start-up"]
@@ -317,6 +357,9 @@ def drive_startup(sess, cls, pname, timeout=40.0):
                 reply = (rep, what)
                 break
         if reply is None:
+            if time.monotonic() - stalled_since >= min(stall, timeout):
+                return screen, steps + [
+                    f"no known prompt and no change for {stall:g}s"]
             time.sleep(0.3)
             continue
         key = (reply[1], screen)
@@ -325,7 +368,39 @@ def drive_startup(sess, cls, pname, timeout=40.0):
             return screen, steps + [f"stuck at {reply[1]}"]
         steps.append(reply[1])
         send_bytes(sess, reply[0])
-    return capture(sess), steps + ["timeout waiting for the map"]
+    return capture(sess), steps + [
+        f"timeout after {timeout:g}s waiting for the map"]
+
+
+def archive_run_logs(rd):
+    """--fresh: start a new keys.log and screens.log and clear sanitizer
+    reports, keeping the old ones like logrotate: keys.log -> keys.log.1,
+    keys.log.1 -> keys.log.2, ...; the reports move to reports.1/."""
+    def rotate(path):
+        n = 1
+        while path.with_name(f"{path.name}.{n}").exists():
+            n += 1
+        for k in range(n, 1, -1):
+            path.with_name(f"{path.name}.{k - 1}").rename(
+                path.with_name(f"{path.name}.{k}"))
+        path.rename(path.with_name(f"{path.name}.1"))
+
+    archived = []
+    for f in ("keys.log", "screens.log"):
+        if (rd / f).exists():
+            rotate(rd / f)
+            archived.append(f"{f} -> {f}.1")
+    reps = [p for p in rd.glob("*san.*") if p.is_file()]
+    if reps:
+        if (rd / "reports").exists():
+            rotate(rd / "reports")
+        (rd / "reports").mkdir()
+        for p in reps:
+            p.rename(rd / "reports" / p.name)
+        rotate(rd / "reports")
+        archived.append(f"{len(reps)} sanitizer report(s) -> reports.1/")
+    (rd / ".seen_reports").unlink(missing_ok=True)
+    return archived
 
 
 def copy_tree_fresh(src, dst):
@@ -404,6 +479,7 @@ def cmd_start(args):
     if info:
         tmux("kill-session", "-t", f"={sess}")
     rd.mkdir(parents=True, exist_ok=True)
+    archived = archive_run_logs(rd) if args.fresh else []
 
     cls = (args.cls or random.choice(CLASSES)).upper()
     if len(cls) != 1 or cls not in CLASSES:
@@ -415,7 +491,9 @@ def cmd_start(args):
     if pname[:4].lower() in ("play", "game"):
         pname = "bb" + pname
     meta = {} if args.fresh else load_meta(name)
-    meta.update({"name": name, "comp": COMP, "game": args.game, "class": cls,
+    # "class" is filled in once we know whether the game asked for one
+    meta.update({"name": name, "comp": COMP, "game": args.game,
+                 "class": None, "class_requested": args.cls,
                  "wizard": bool(args.wizard), "seed": seed,
                  "starts": meta.get("starts", 0) + 1,
                  "player_name": pname, "started": now_iso(),
@@ -457,21 +535,39 @@ def cmd_start(args):
     tmux("resize-window", "-t", f"={sess}:", "-x", str(COLS), "-y", str(ROWS))
     tmux("respawn-pane", "-k", "-t", f"={sess}:", shell_cmd)
     with open(rd / "events.log", "a") as f:
-        f.write(json.dumps({"t": now_iso(), "event": "start", "class": cls,
-                            "seed": seed, "argv": argv,
+        f.write(json.dumps({"t": now_iso(), "event": "start",
+                            "class_requested": args.cls, "seed": seed,
+                            "argv": argv,
                             "extra_env": extra}) + "\n")
 
-    screen, steps = drive_startup(sess, cls, pname)
+    screen, steps = drive_startup(
+        sess, cls, pname,
+        timeout=getattr(args, "timeout", None) or START_TIMEOUT_S)
+    # The class actually used: only when the game asked for one.  A restored
+    # save, or protoHack (which never asks), leaves it null.
+    used = cls if "class" in steps else None
+    meta = load_meta(name)
+    meta["class"] = used
+    save_meta(name, meta)
+    with open(rd / "events.log", "a") as f:
+        f.write(json.dumps({"t": now_iso(), "event": "started",
+                            "class": used, "answers": steps}) + "\n")
     with open(rd / "screens.log", "a") as f:
         f.write(f"=== start {now_iso()} answers={steps}\n{screen}\n")
-    print(f"started {sess}  class={cls} seed={seed} game={args.game}"
+    print(f"started {sess}  class={used or '-'} seed={seed} game={args.game}"
           f"{' wizard' if args.wizard else ''}  run dir: {rd}")
+    if archived:
+        print(f"--fresh: archived {', '.join(archived)}")
     print(f"start-up answers: {' '.join(steps) or '(none)'}   "
           f"watch: tmux attach -r -t {sess}")
     print(screen_block(name, screen))
     if not is_map(screen):
-        print("hackterm: WARNING: did not reach the map screen; read the "
-              "screen above and continue with `send`.", file=sys.stderr)
+        print(f"hackterm: start did not reach the map screen "
+              f"({steps[-1] if steps else 'no answers'}). The last screen is "
+              "above: continue with `send`, or `stop` and check the binary.",
+              file=sys.stderr)
+        return False
+    return True
 
 
 # ------------------------------------------------------------- commands
@@ -498,7 +594,7 @@ def log_send(name, keys, screen):
 
 def do_send(name, keys):
     sess = require_session(name)
-    data = parse_keys(keys)
+    data = parse_keys(keys, sess)
     if pane_info(sess)["dead"]:
         print("hackterm: the game has exited; keys not sent", file=sys.stderr)
         return capture(sess), None
@@ -592,7 +688,8 @@ def cmd_list(args):
     any_ = False
     for comp in known_comps():
         mine = [x for x in rows if x[0].startswith(comp + "-")
-                and x[0] not in (f"{comp}-ctl", f"{comp}-wall")]
+                and x[0] not in (f"{comp}-ctl", f"{comp}-wall",
+                                     f"{comp}-board")]
         if not mine:
             continue
         any_ = True
@@ -618,11 +715,12 @@ def cmd_replay(args):
         binary=args.binary or src.get("binary"),
         wizard=src.get("wizard", False),
         env=[f"{k}={v}" for k, v in src.get("extra_env", {}).items()],
-        cls=src.get("class"),
+        cls=src.get("class") or src.get("class_requested"),
         seed=args.seed if args.seed is not None else src.get("seed"),
-        fresh=True, hackdir_src=None)
+        fresh=True, hackdir_src=None, timeout=args.timeout)
     print(f"replaying {len(entries)} sends from {log} into {sess_of(name)}")
-    cmd_start(ns)
+    if not cmd_start(ns):
+        die("replay: the game did not reach the map", 1)
     diverged = None
     for e in entries:
         screen, h = do_send(name, e["keys"])
@@ -973,14 +1071,21 @@ def main():
                    help=f"character class, one of {CLASSES} (default random)")
     p.add_argument("--seed", type=int, help="HACK_SEED (default random)")
     p.add_argument("--fresh", action="store_true",
-                   help="wipe your hackdir first (saves, bones, record)")
+                   help="wipe your hackdir first (saves, bones, record); "
+                        "archive keys.log, screens.log and sanitizer reports")
+    p.add_argument("--timeout", type=float, metavar="S",
+                   help="give up if the map has not appeared after S seconds "
+                        f"(default $BOUNTY_START_TIMEOUT or {START_TIMEOUT_S:g}"
+                        f"; sooner if the screen is stuck {START_STALL_S:g}s "
+                        "on an unknown prompt)")
     p.add_argument("--hackdir-src",
                    help="hackdir to copy (default: the one next to binary)")
     p.set_defaults(func=cmd_start)
 
     p = add("send", "send keys, wait, print the screen")
     p.add_argument("name")
-    p.add_argument("keys", help=r"keys; ^X ctrl, \e Esc, \r Enter, \n LF")
+    p.add_argument("keys", help=r"keys; ^X ctrl, \e Esc, \r Enter, \n LF, "
+                   r"\b erase a char, \k erase the line")
     p.add_argument("--no-screen", action="store_true")
     p.set_defaults(func=cmd_send)
 
@@ -1005,6 +1110,8 @@ def main():
     p.add_argument("--seed", type=int, help="override the recorded seed")
     p.add_argument("--as", dest="as_name", metavar="NAME",
                    help="contestant name for the replay (default replayNNNNN)")
+    p.add_argument("--timeout", type=float, metavar="S",
+                   help="start-up timeout, as for start")
     p.set_defaults(func=cmd_replay)
 
     p = add("claim", "file a bug claim")
@@ -1053,7 +1160,8 @@ def main():
     if args.cmd == "start" and args.game is None:
         args.game = {v: k for k, v in DEFAULT_COMP.items()}.get(
             COMP, "restohack")
-    args.func(args)
+    if args.func(args) is False:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

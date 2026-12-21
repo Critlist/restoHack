@@ -45,7 +45,7 @@ struct obj zeroobj;
 struct obj *mksobj(int otyp) {
   struct obj *otmp;
   /* MODERN: Add bounds checking for objects array access */
-  if (otyp < 0 || otyp >= NROFOBJECTS) {
+  if (otyp < 0 || otyp > NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
     impossible("mksobj called with invalid otyp %d", otyp, 0);
     otyp = STRANGE_OBJECT; /* Safe fallback */
   }
@@ -134,7 +134,7 @@ int letter(int c) {
 
 int weight(struct obj *obj) {
   /* MODERN: Add bounds checking for objects array access */
-  if (obj->otyp >= NROFOBJECTS) {
+  if (obj->otyp > NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
     return (obj->quan + 1) / 2; /* Safe fallback weight calculation */
   }
   int wt = objects[obj->otyp].oc_weight;

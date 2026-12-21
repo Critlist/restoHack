@@ -332,7 +332,7 @@ int dog_move(struct monst *mtmp, int after) {
         niy = ny;
         chi = i;
       eatobj:
-        if (obj->otyp < NROFOBJECTS) { /* MODERN: bounds check prevents OOB access */
+        if (obj->otyp <= NROFOBJECTS) { /* MODERN: bounds check prevents OOB access; NROFOBJECTS is the last valid otyp (#16) */
           edog->eattime = moves + obj->quan * objects[obj->otyp].oc_delay;
           if (edog->hungrytime < moves)
             edog->hungrytime = moves;
@@ -429,7 +429,7 @@ int tamedog(struct monst *mtmp, struct obj *obj) {
     if (dogfood(obj) >= MANFOOD)
       return (0);
     if (cansee(mtmp->mx, mtmp->my)) {
-      if (obj->otyp < NROFOBJECTS) { /* MODERN: bounds check prevents OOB access */
+      if (obj->otyp <= NROFOBJECTS) { /* MODERN: bounds check prevents OOB access; NROFOBJECTS is the last valid otyp (#16) */
         pline("%s devours the %s.", Monnam(mtmp), objects[obj->otyp].oc_name);
       } else {
         pline("%s devours something.", Monnam(mtmp)); /* safe fallback */

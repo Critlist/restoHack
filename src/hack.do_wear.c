@@ -91,7 +91,7 @@ int cursed(struct obj *otmp) {
 }
 
 int armoroff(struct obj *otmp) {
-  int delay = (otmp->otyp < NROFOBJECTS) ? -objects[otmp->otyp].oc_delay : 0; /* MODERN: bounds check prevents OOB access to objects[] array */
+  int delay = (otmp->otyp <= NROFOBJECTS) ? -objects[otmp->otyp].oc_delay : 0; /* MODERN: bounds check prevents OOB access to objects[] array; NROFOBJECTS is the last valid otyp (#16) */
   if (cursed(otmp))
     return (0);
   setworn((struct obj *)0, otmp->owornmask & W_ARMOR);
@@ -167,7 +167,7 @@ int doweararm(void) {
   setworn(otmp, mask);
   if (otmp == uwep)
     setuwep((struct obj *)0);
-  delay = (otmp->otyp < NROFOBJECTS) ? -objects[otmp->otyp].oc_delay : 0; /* MODERN: bounds check prevents OOB access to objects[] array */
+  delay = (otmp->otyp <= NROFOBJECTS) ? -objects[otmp->otyp].oc_delay : 0; /* MODERN: bounds check prevents OOB access to objects[] array; NROFOBJECTS is the last valid otyp (#16) */
   if (delay) {
     nomul(delay);
     nomovemsg = "You finished your dressing manoeuvre.";

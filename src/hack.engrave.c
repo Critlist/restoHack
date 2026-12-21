@@ -266,6 +266,11 @@ int doengrave(void) {
       return (0);
     }
     len += existing_len + spct;
+  } else {
+    /* Modern: buf still holds the spct leading spaces and is copied whole,
+     * so size the new engraving for them too (#4). 1985 allocated only
+     * len+1 here and its strcpy(sp, buf) overran the allocation. */
+    len += spct;
   }
   ep = (struct engr *)alloc((unsigned)(sizeof(struct engr) + len + 1));
   ep->nxt_engr = head_engr;

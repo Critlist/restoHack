@@ -127,7 +127,7 @@ static char *sitoa(int a) {
 char *typename(int otyp) {
   static char buf[BUFSZ];
   /* MODERN: Add bounds checking for objects array access */
-  if (otyp < 0 || otyp >= NROFOBJECTS) {
+  if (otyp < 0 || otyp > NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
     Strcpy(buf, "strange object type"); /* Safe fallback */
     return (buf);
   }
@@ -184,10 +184,10 @@ char *xname(struct obj *obj) {
   char *buf = &(bufr[PREFIX]); /* leave room for "17 -3 " */
   /* MODERN: Add bounds checking for objects array access */
   /* Note: otyp is uchar, so < 0 check is redundant */
-  if (obj->otyp >= NROFOBJECTS) {
+  if (obj->otyp > NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
     panic("xname: corrupted object otyp=%d (valid range: 0-%d), olet='%c', "
           "quan=%d, ox=%d, oy=%d",
-          obj->otyp, NROFOBJECTS - 1, obj->olet, obj->quan, obj->ox, obj->oy);
+          obj->otyp, NROFOBJECTS /* Modern: (#16) */, obj->olet, obj->quan, obj->ox, obj->oy);
   }
   int nn = objects[obj->otyp].oc_name_known;
   const char *an =

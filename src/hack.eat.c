@@ -172,7 +172,7 @@ gotit:
     return (1);
   }
   /* MODERN: Add bounds checking for objects array access */
-  if (otmp->otyp >= NROFOBJECTS) {
+  if (otmp->otyp > NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
     pline("Strange food indeed!");
     return (0); /* Cannot eat unknown object type */
   }
@@ -404,7 +404,7 @@ int eatcorpse(struct obj *otmp) {
     Sick = 10 + rn2(10);
     /* MODERN: Add bounds checking for objects array access */
     /* Note: otyp is uchar, so >= 0 check is redundant */
-    if (otmp->otyp < NROFOBJECTS) {
+    if (otmp->otyp <= NROFOBJECTS) { /* Modern: NROFOBJECTS is the last valid otyp (#16) */
       u.usick_cause = objects[otmp->otyp].oc_name;
     } else {
       u.usick_cause = "something strange";

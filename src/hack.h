@@ -70,8 +70,9 @@ typedef struct {
  * PRESERVES: Same functionality when indices are valid
  * ADDS: Protection against array bounds violations and segfaults
  */
+/* Modern: NROFOBJECTS is the last valid otyp (#16) */
 #define SAFE_OBJ(otyp)                                                         \
-  ((otyp) >= 0 && (otyp) < NROFOBJECTS ? (otyp) : STRANGE_OBJECT)
+  ((otyp) >= 0 && (otyp) <= NROFOBJECTS ? (otyp) : STRANGE_OBJECT)
 #define SAFE_OBJECTS(otyp) objects[SAFE_OBJ(otyp)]
 
 /* MODERN: Safe levl[][] access with bounds checking */

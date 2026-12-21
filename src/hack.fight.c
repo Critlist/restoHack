@@ -162,7 +162,7 @@ boolean hmon(struct monst *mon, struct obj *obj,
       tmp = rnd(2);
     else {
       if (index(mlarge, mon->data->mlet)) {
-        if (obj->otyp < NROFOBJECTS) { /* MODERN: bounds check prevents OOB access */
+        if (obj->otyp <= NROFOBJECTS) { /* MODERN: bounds check prevents OOB access; NROFOBJECTS is the last valid otyp (#16) */
           tmp = rnd(objects[obj->otyp].wldam);
         } else {
           tmp = rnd(6); /* fallback damage for invalid object type */
@@ -172,7 +172,7 @@ boolean hmon(struct monst *mon, struct obj *obj,
         else if (obj->otyp == FLAIL)
           tmp += rnd(4);
       } else {
-        if (obj->otyp < NROFOBJECTS) { /* MODERN: bounds check prevents OOB access */
+        if (obj->otyp <= NROFOBJECTS) { /* MODERN: bounds check prevents OOB access; NROFOBJECTS is the last valid otyp (#16) */
           tmp = rnd(objects[obj->otyp].wsdam);
         } else {
           tmp = rnd(4); /* fallback damage for invalid object type */

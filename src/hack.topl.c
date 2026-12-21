@@ -314,8 +314,10 @@ pline(const char *line, ...) {
   /* MODERN: Clamp effective CO to 80 for 1984 compatibility */
   int effective_CO = CO > 80 ? 80 : CO;
   int current_len = (int)strlen(toplines);
-  bool would_wrap =
-      (current_len ? current_len + 2 + n0 : n0) >= effective_CO - 8;
+  /* Original 1984: n0 + strlen(toplines) + 3 < CO-8   (leave room for --More--)
+   * Modern: restored the 1985 +3 margin; the 2-space separator alone joined
+   * a message one character sooner than 1985 did (#3). */
+  bool would_wrap = current_len + 3 + n0 >= effective_CO - 8;
   bool would_overflow = (current_len ? current_len + 2 + n0 : n0) >= BUFSZ - 1;
 
   if (flags.toplin == 1 && tly == 1 && !would_wrap && !would_overflow &&

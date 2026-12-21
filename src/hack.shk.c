@@ -741,7 +741,7 @@ static int realhunger(void) { /* not completely foolproof */
   int tmp = u.uhunger;
   struct obj *otmp = invent;
   while (otmp) {
-    if (otmp->olet == FOOD_SYM && !otmp->unpaid && otmp->otyp < NROFOBJECTS) /* MODERN: bounds check prevents OOB access to objects[] array */
+    if (otmp->olet == FOOD_SYM && !otmp->unpaid && otmp->otyp <= NROFOBJECTS) /* MODERN: bounds check prevents OOB access to objects[] array; NROFOBJECTS is the last valid otyp (#16) */
       tmp += objects[otmp->otyp].nutrition;
     otmp = otmp->nobj;
   }

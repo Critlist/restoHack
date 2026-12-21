@@ -48,6 +48,12 @@ Featured in the official GitHub Blog:
 
 ---
 
+## Play in Your Browser
+
+Play restoHack in the browser, offline-capable, with your saves kept in the browser: **https://critlist.github.io/restoHack/**
+
+The WebAssembly port and its Pages deployment are by [@neuhaus](https://github.com/neuhaus) (#31, #69); every release updates it. See [wasm/README.md](wasm/README.md) to build it yourself.
+
 ## Play Online (Hardfought)
 
 restoHack is now available on [Hardfought](https://www.hardfought.org/) — no installation required.

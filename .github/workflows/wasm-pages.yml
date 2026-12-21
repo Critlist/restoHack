@@ -14,6 +14,15 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  # The Release workflow (release.yml) calls this after publishing: its tags
+  # are created with GITHUB_TOKEN, which never triggers other workflows, so
+  # the tag trigger above only covers tags pushed by hand.
+  workflow_call:
+    inputs:
+      ref:
+        description: Tag or commit to build (the release tag); empty = the triggering ref
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -30,6 +39,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
 
       # Only wasm/utw is needed for the browser build.
       - name: Fetch the browser template submodule

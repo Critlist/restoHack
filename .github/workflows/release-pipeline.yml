@@ -70,6 +70,10 @@ on:
     secrets:
       AUR_SSH_PRIVATE_KEY:
         required: false
+    outputs:
+      tag:
+        description: The released tag (vX.Y.Z)
+        value: ${{ jobs.prepare.outputs.tag }}
 
 permissions:
   contents: write

@@ -64,3 +64,16 @@ jobs:
       aur_package: restohack
     secrets:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+
+  # Deploy the browser build (wasm-pages.yml) for every real release; the
+  # release tag can't trigger it, being created with GITHUB_TOKEN.
+  pages:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && github.event_name != 'pull_request' && inputs.dry_run != true }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/wasm-pages.yml
+    with:
+      ref: ${{ needs.release.outputs.tag }}

@@ -85,7 +85,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       ref: ${{ steps.v.outputs.ref }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag != '' && inputs.tag || '' }}
@@ -203,7 +203,7 @@ jobs:
           } > RELEASE_NOTES.md
           cat RELEASE_NOTES.md >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-notes
           path: RELEASE_NOTES.md
@@ -223,7 +223,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       TARBALL: ${{ inputs.project }}-${{ needs.prepare.outputs.tag }}-linux-${{ matrix.arch }}-static.tar.gz
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
@@ -269,7 +269,7 @@ jobs:
             echo "expect smoke test passed"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: static-${{ matrix.arch }}
           path: dist/${{ env.TARBALL }}
@@ -283,11 +283,11 @@ jobs:
       PROJECT: ${{ inputs.project }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: assets
           merge-multiple: true
@@ -309,7 +309,7 @@ jobs:
 
       - name: Upload assets (dry run)
         if: inputs.dry_run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dry-run-release-${{ env.TAG }}
           path: |
